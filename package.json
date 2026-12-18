@@ -1,0 +1,13 @@
+{
+  "name": "stockspot",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "test": "vitest run --passWithNoTests",
+    "lint": "node -e \"process.exit(0)\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "vitest": "^5.1.2"
+  }
+}
