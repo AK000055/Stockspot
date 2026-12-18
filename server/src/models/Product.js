@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { now } from "../config/clock.js";
 
 const ATTRIBUTE_KEY_REGEX = /^[a-z0-9_]{1,30}$/;
 
@@ -105,7 +106,9 @@ const productSchema = new mongoose.Schema(
     attributes: createAttributesField(),
   },
   {
-    timestamps: true,
+    timestamps: {
+      currentTime: () => new Date(now()),
+    },
     toJSON: {
       flattenMaps: true,
       transform(_doc, ret) {

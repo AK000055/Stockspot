@@ -85,6 +85,19 @@ const reservationSchema = new mongoose.Schema(
     expiresAt: {
       type: Date,
       required: true,
+      validate: {
+        validator(value) {
+          if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+            return false;
+          }
+          if (!(this.createdAt instanceof Date) || Number.isNaN(this.createdAt.getTime())) {
+            return false;
+          }
+          const expected = this.createdAt.getTime() + RESERVATION_HOLD_MS;
+          return value.getTime() >= this.createdAt.getTime() && value.getTime() === expected;
+        },
+        message: "expiresAt must equal createdAt + 30 minutes",
+      },
     },
     pickedUpAt: {
       type: Date,
@@ -100,7 +113,9 @@ const reservationSchema = new mongoose.Schema(
     },
   },
   {
-    timestamps: true,
+    timestamps: {
+      currentTime: () => new Date(now()),
+    },
     toJSON: {
       flattenMaps: true,
       transform(_doc, ret) {
@@ -114,9 +129,13 @@ const reservationSchema = new mongoose.Schema(
   }
 );
 
-reservationSchema.pre("validate", function setExpiresAtFromClock() {
-  if (this.isNew && !this.expiresAt) {
-    this.expiresAt = new Date(now() + RESERVATION_HOLD_MS);
+// NOTE: The API layer must never accept `expiresAt` from clients.
+// This pre-validate hook always sets `createdAt` from `clock.now()` and
+// derives `expiresAt` as `createdAt + 30 minutes` on new documents.
+reservationSchema.pre("validate", function setReservationTimestamps() {
+  if (this.isNew) {
+    this.createdAt = new Date(now());
+    this.expiresAt = new Date(this.createdAt.getTime() + RESERVATION_HOLD_MS);
   }
 });
 

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { now } from "../config/clock.js";
 
 const userSchema = new mongoose.Schema(
   {
@@ -32,7 +33,9 @@ const userSchema = new mongoose.Schema(
     },
   },
   {
-    timestamps: true,
+    timestamps: {
+      currentTime: () => new Date(now()),
+    },
     toJSON: {
       transform(_doc, ret) {
         ret.id = String(ret._id);
