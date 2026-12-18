@@ -47,8 +47,9 @@ export default function StockBadge({ stock, className = "" }) {
     const startTime = performance.now();
     let frameId = 0;
 
-    const tick = (now) => {
-      const progress = Math.min(1, (now - startTime) / duration);
+    const tick = () => {
+      const elapsed = performance.now() - startTime;
+      const progress = Math.min(1, Math.max(0, elapsed / duration));
       const interpolated = Math.round(startVal + (target - startVal) * progress);
       setDisplayCount(interpolated);
       if (progress < 1) {
