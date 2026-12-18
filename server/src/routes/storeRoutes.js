@@ -14,6 +14,7 @@ import {
   deleteStore,
 } from "../services/storeService.js";
 import { createProduct, listStoreProducts } from "../services/productService.js";
+import { listStoreReservations } from "../services/reservationService.js";
 
 const PIN_CODE_REGEX = /^\d{6}$/;
 const PHONE_REGEX = /^\d{10}$/;
@@ -84,6 +85,15 @@ const listStoreProductsQuerySchema = {
   limit: { type: "integer", min: 1, max: 100, default: 20 },
 };
 
+const listStoreReservationsQuerySchema = {
+  status: {
+    type: "string",
+    enum: ["active", "picked_up", "expired", "cancelled"],
+  },
+  page: { type: "integer", min: 1, default: 1 },
+  limit: { type: "integer", min: 1, max: 100, default: 20 },
+};
+
 export function createStoreRouter() {
   const router = Router();
 
@@ -113,6 +123,68 @@ export function createStoreRouter() {
       return next(err);
     }
   });
+
+  // Register nested :storeId/... routes before :storeId-only routes.
+  router.get(
+    "/:storeId/reservations",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateQuery(listStoreReservationsQuerySchema),
+    async (req, res, next) => {
+      try {
+        const { status, page, limit } = req.validatedQuery;
+        const result = await listStoreReservations(
+          req.params.storeId,
+          req.user.id,
+          { status, page, limit }
+        );
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.post(
+    "/:storeId/products",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateBody(productCreateSchema),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const product = await createProduct({
+          storeId: req.params.storeId,
+          data: req.body,
+        });
+        return res.status(201).json(product);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.get(
+    "/:storeId/products",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateQuery(listStoreProductsQuerySchema),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const { category, page, limit } = req.validatedQuery;
+        const result = await listStoreProducts({
+          storeId: req.params.storeId,
+          category,
+          page,
+          limit,
+        });
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
 
   router.get("/:storeId", validateObjectId("storeId"), async (req, res, next) => {
     try {
@@ -154,47 +226,6 @@ export function createStoreRouter() {
         const result = await deleteStore({
           storeId: req.params.storeId,
           userId: req.user.id,
-        });
-        return res.status(200).json(result);
-      } catch (err) {
-        return next(err);
-      }
-    }
-  );
-
-  router.post(
-    "/:storeId/products",
-    requireAuth,
-    validateObjectId("storeId"),
-    validateBody(productCreateSchema),
-    requireStoreOwner("storeId"),
-    async (req, res, next) => {
-      try {
-        const product = await createProduct({
-          storeId: req.params.storeId,
-          data: req.body,
-        });
-        return res.status(201).json(product);
-      } catch (err) {
-        return next(err);
-      }
-    }
-  );
-
-  router.get(
-    "/:storeId/products",
-    requireAuth,
-    validateObjectId("storeId"),
-    validateQuery(listStoreProductsQuerySchema),
-    requireStoreOwner("storeId"),
-    async (req, res, next) => {
-      try {
-        const { category, page, limit } = req.validatedQuery;
-        const result = await listStoreProducts({
-          storeId: req.params.storeId,
-          category,
-          page,
-          limit,
         });
         return res.status(200).json(result);
       } catch (err) {

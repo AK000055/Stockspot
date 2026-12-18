@@ -586,6 +586,7 @@ stockspot/
 - **[ASSUMPTION] Attributes stored as flat string map**: `Product.attributes` is limited to 20 flat string-to-string pairs so any category variant can be queried uniformly without nested object parsing.
 - **[ASSUMPTION] Unknown query parameters**: Unknown query parameters on search and list endpoints return `400 VALIDATION_ERROR`.
 - **[ASSUMPTION] Store-first search resolution**: Search resolves matching store IDs first when store location filters are provided, then queries products by `storeId`.
+- **[ASSUMPTION] Empty body on reservation cancel and pickup**: `PATCH /api/reservations/:reservationId/cancel` and `PATCH /api/reservations/:reservationId/pickup` accept no request body; sending any body field (including `shopperPhone`) returns `400 VALIDATION_ERROR`.
 - **Open question**: Should v2 add a short human-friendly pickup code (for example, `SP-4821`) alongside `reservationId` for store admins to search at the counter, while still keeping `reservationToken` for shopper authorization?
 
 ---

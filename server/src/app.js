@@ -4,6 +4,7 @@ import { createAuthRateLimiters } from "./middleware/rateLimit.js";
 import { createAuthRouter } from "./routes/authRoutes.js";
 import { createStoreRouter } from "./routes/storeRoutes.js";
 import { createProductRouter } from "./routes/productRoutes.js";
+import { createReservationRouter } from "./routes/reservationRoutes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 export function createApp({
@@ -66,6 +67,7 @@ export function createApp({
   app.use("/api/auth", createAuthRouter(rateLimiters));
   app.use("/api/stores", createStoreRouter());
   app.use("/api/products", createProductRouter());
+  app.use("/api/reservations", createReservationRouter());
 
   if (typeof setupExtraRoutes === "function") {
     setupExtraRoutes(app);

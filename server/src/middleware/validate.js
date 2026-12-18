@@ -70,6 +70,14 @@ function validateStringField(field, rawValue, rules, details) {
     return undefined;
   }
 
+  if (rules.enum && !rules.enum.includes(value)) {
+    details.push({
+      field,
+      message: `${field} must be one of: ${rules.enum.join(", ")}`,
+    });
+    return undefined;
+  }
+
   return value;
 }
 
@@ -277,4 +285,27 @@ export function validateQuery(schema) {
     req.validatedQuery = sanitized;
     return next();
   };
+}
+
+export function validateEmptyBody(req, res, next) {
+  const body = req.body;
+  if (body === undefined) {
+    return next();
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return sendValidationError(res, [
+      { field: "body", message: "Request body is not allowed on this endpoint" },
+    ]);
+  }
+  const keys = Object.keys(body);
+  if (keys.length > 0) {
+    return sendValidationError(
+      res,
+      keys.map((field) => ({
+        field,
+        message: `Unknown field '${field}' is not allowed`,
+      }))
+    );
+  }
+  return next();
 }
