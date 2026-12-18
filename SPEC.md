@@ -563,7 +563,8 @@ stockspot/
 ## 13. Assumptions and open questions
 
 - **[ASSUMPTION] Replica-set setup for local development and tests**: Multi-document transactions require a MongoDB replica set, so local development uses a single-node replica set (`mongod --replSet rs0` with `rs.initiate()`) and automated tests use an in-memory replica set (`MongoMemoryReplSet`).
-- **[ASSUMPTION] JWT expiry**: Admin JWTs expire after `24h` by default (`JWT_EXPIRES_IN=24h`), balancing session convenience against token exposure if leaked.
+- **[ASSUMPTION] JWT expiry**: Admin JWTs expire after `24h` by default (`JWT_EXPIRES_IN=24h`), a tradeoff accepted without refresh tokens, balancing session convenience against token exposure if leaked.
+- **[ASSUMPTION] Token lookup database errors**: A database error during JWT user lookup in `requireAuth` returns `500 INTERNAL_ERROR`, not `401 UNAUTHORIZED`, because a database outage is not an invalid credential.
 - **[ASSUMPTION] Background sweep interval**: The in-process expiry sweep runs every `60` seconds (`EXPIRY_SWEEP_INTERVAL_MS=60000`) to recover abandoned holds promptly without excessive database polling.
 - **[ASSUMPTION] Duplicate-email signup response**: `POST /api/auth/signup` returns `409 Conflict` when an email is already registered, which reveals email registration status as an accepted usability tradeoff for a self-serve store admin onboarding flow.
 - **[ASSUMPTION] Public single-product stock exposure**: `GET /api/products/:productId` is public and exposes the variant's current `stock` count so shoppers can see exact available units before placing a pickup reservation.
@@ -595,4 +596,5 @@ stockspot/
 - **Substring search scaling**: Escaped regex matching on `q`, `mallName`, and dynamic `attr.<key>` filters does not leverage B-tree prefix indexes at very large catalog sizes (100k+ products).
 - **No geospatial radius matching**: Location filtering matches exact `city`, exact `pinCode`, or `mallName` text. Nearby stores in adjacent PIN codes will not appear unless the shopper searches at the `city` level.
 - **Unrecoverable lost reservation token**: Because only the SHA-256 hash of `reservationToken` is stored, a shopper who closes or loses the confirmation page cannot recover the token to view or cancel their hold (though the store admin can still view or cancel it, and unclaimed holds auto-expire after 30 minutes).
+- **In-memory rate-limit counters**: Auth rate-limit counters are stored in memory (`MemoryStore`), reset on process restart, and are not shared across multiple server instances.
 - **No real-time notifications or live stock push**: Store admins are not pushed live alerts on new reservations unless they refresh/poll the reservations list, and shoppers are not notified by SMS or email when a hold is about to expire.

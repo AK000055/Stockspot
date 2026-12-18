@@ -84,6 +84,15 @@ export function createAuthRouter({ loginLimiter, signupLimiter }) {
           user: formatAuthUser(user),
         });
       } catch (err) {
+        if (err?.name === "PasswordTooLongError") {
+          return res.status(400).json({
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "Validation failed",
+              details: [{ field: "password", message: "password must be at most 72 bytes" }],
+            },
+          });
+        }
         return next(err);
       }
     }
@@ -132,6 +141,15 @@ export function createAuthRouter({ loginLimiter, signupLimiter }) {
           user: formatAuthUser(user),
         });
       } catch (err) {
+        if (err?.name === "PasswordTooLongError") {
+          return res.status(400).json({
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "Validation failed",
+              details: [{ field: "password", message: "password must be at most 72 bytes" }],
+            },
+          });
+        }
         return next(err);
       }
     }

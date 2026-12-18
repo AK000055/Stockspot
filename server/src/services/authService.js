@@ -3,7 +3,15 @@ import jwt from "jsonwebtoken";
 
 const DEFAULT_BCRYPT_ROUNDS = 12;
 const MIN_BCRYPT_ROUNDS = 10;
+const MAX_PASSWORD_BYTES = 72;
 const DEFAULT_JWT_EXPIRES_IN = "24h";
+
+export class PasswordTooLongError extends Error {
+  constructor() {
+    super("Password must be at most 72 UTF-8 bytes");
+    this.name = "PasswordTooLongError";
+  }
+}
 
 export function getBcryptRounds() {
   const raw = process.env.BCRYPT_ROUNDS;
@@ -37,6 +45,9 @@ function getJwtExpiresIn() {
 }
 
 export async function hashPassword(plain) {
+  if (typeof plain !== "string" || Buffer.byteLength(plain, "utf8") > MAX_PASSWORD_BYTES) {
+    throw new PasswordTooLongError();
+  }
   return bcrypt.hash(plain, getBcryptRounds());
 }
 

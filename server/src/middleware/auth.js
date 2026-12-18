@@ -50,6 +50,7 @@ export async function requireAuth(req, res, next) {
     };
     return next();
   } catch (err) {
+    // A database outage is not an invalid credential, so it must not be reported as 401.
     return next(err);
   }
 }
