@@ -17,8 +17,10 @@ async function shutdown(signal) {
       await new Promise((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+      console.log("HTTP server closed.");
     }
     await mongoose.connection.close();
+    console.log("Database connection closed.");
     process.exit(0);
   } catch (err) {
     console.error("Error during shutdown:", err);

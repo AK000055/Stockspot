@@ -420,6 +420,7 @@ Every error response uses one standard JSON shape with a top-level `error` objec
 | Authorization / ownership failure | `403 Forbidden` | `FORBIDDEN` | Admin editing another admin's store or product; well-formed but non-matching `X-Reservation-Token` on reservation read/cancel |
 | Resource not found | `404 Not Found` | `NOT_FOUND` | Unknown `storeId`, `productId`, `reservationId`, or unknown API path |
 | Business state / uniqueness / stock conflict | `409 Conflict` | `CONFLICT` | Duplicate email or store SKU; `stock < quantity`; stock adjustment resulting in `< 0` or `> 1000000`; pickup/cancel on expired or terminal reservation; deleting product with active holds; deleting store that still has products |
+| Request body exceeds size limit | `413 Payload Too Large` | `PAYLOAD_TOO_LARGE` | Payload larger than `BODY_LIMIT` (default `100kb`) |
 | Rate limit exceeded | `429 Too Many Requests` | `RATE_LIMITED` | Too many `signup` or `login` attempts from the same IP within the rate-limit window |
 | Unhandled server error | `500 Internal Server Error` | `INTERNAL_ERROR` | Unexpected database failure or uncaught exception (never leaks stack traces in production) |
 

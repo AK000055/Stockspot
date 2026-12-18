@@ -26,7 +26,13 @@ export function createApp({ bodyLimit = process.env.BODY_LIMIT || "100kb" } = {}
         });
       }
 
-      const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+      let timer;
+      const hello = await Promise.race([
+        mongoose.connection.db.admin().command({ hello: 1 }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Health check DB timeout")), 2000);
+        }),
+      ]).finally(() => clearTimeout(timer));
       const replicaSet = Boolean(hello.setName) || hello.msg === "isdbgrid";
 
       if (!replicaSet) {
@@ -70,7 +76,7 @@ export function createApp({ bodyLimit = process.env.BODY_LIMIT || "100kb" } = {}
     if (err?.type === "entity.too.large" || err?.status === 413) {
       return res.status(413).json({
         error: {
-          code: "VALIDATION_ERROR",
+          code: "PAYLOAD_TOO_LARGE",
           message: "Request body exceeds size limit",
         },
       });
