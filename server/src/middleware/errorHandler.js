@@ -1,3 +1,15 @@
+export class AppError extends Error {
+  constructor(statusCode, code, message, details) {
+    super(message);
+    this.name = "AppError";
+    this.statusCode = statusCode;
+    this.code = code;
+    if (details !== undefined) {
+      this.details = details;
+    }
+  }
+}
+
 export function notFoundHandler(_req, res) {
   return res.status(404).json({
     error: {
@@ -22,6 +34,46 @@ export function errorHandler(err, _req, res, _next) {
       error: {
         code: "PAYLOAD_TOO_LARGE",
         message: "Request body exceeds size limit",
+      },
+    });
+  }
+
+  if (err?.code === 11000) {
+    let message = "Duplicate resource conflict";
+    if (err.keyPattern?.email) {
+      message = "An account with this email already exists";
+    } else if (err.keyPattern?.sku) {
+      message = "A product with this SKU already exists in this store";
+    }
+    return res.status(409).json({
+      error: {
+        code: "CONFLICT",
+        message,
+      },
+    });
+  }
+
+  if (err instanceof AppError) {
+    const payload = {
+      code: err.code,
+      message: err.message,
+    };
+    if (err.details) {
+      payload.details = err.details;
+    }
+    return res.status(err.statusCode).json({ error: payload });
+  }
+
+  if (err?.name === "ValidationError") {
+    const details = Object.entries(err.errors || {}).map(([field, fieldErr]) => ({
+      field,
+      message: fieldErr.message || "Invalid value",
+    }));
+    return res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Validation failed",
+        details,
       },
     });
   }

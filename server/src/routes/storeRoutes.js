@@ -1,0 +1,207 @@
+import { Router } from "express";
+import { requireAuth } from "../middleware/auth.js";
+import {
+  validateBody,
+  validateObjectId,
+  validateQuery,
+} from "../middleware/validate.js";
+import { requireStoreOwner } from "../middleware/requireStoreOwner.js";
+import {
+  createStore,
+  listStoresByOwner,
+  getPublicStoreById,
+  updateStore,
+  deleteStore,
+} from "../services/storeService.js";
+import { createProduct, listStoreProducts } from "../services/productService.js";
+
+const PIN_CODE_REGEX = /^\d{6}$/;
+const PHONE_REGEX = /^\d{10}$/;
+
+const storeCreateSchema = {
+  name: { type: "string", required: true, minLength: 2, maxLength: 100 },
+  city: { type: "string", required: true, lowercase: true, minLength: 2, maxLength: 60 },
+  pinCode: {
+    type: "string",
+    required: true,
+    pattern: PIN_CODE_REGEX,
+    patternMessage: "pinCode must be a 6-digit number",
+  },
+  mallName: {
+    type: "string",
+    required: false,
+    nullable: true,
+    minLength: 1,
+    maxLength: 100,
+  },
+  address: { type: "string", required: true, minLength: 5, maxLength: 200 },
+  phone: {
+    type: "string",
+    required: true,
+    pattern: PHONE_REGEX,
+    patternMessage: "phone must be a 10-digit number",
+  },
+};
+
+const storeUpdateSchema = {
+  name: { type: "string", required: false, minLength: 2, maxLength: 100 },
+  city: { type: "string", required: false, lowercase: true, minLength: 2, maxLength: 60 },
+  pinCode: {
+    type: "string",
+    required: false,
+    pattern: PIN_CODE_REGEX,
+    patternMessage: "pinCode must be a 6-digit number",
+  },
+  mallName: {
+    type: "string",
+    required: false,
+    nullable: true,
+    minLength: 1,
+    maxLength: 100,
+  },
+  address: { type: "string", required: false, minLength: 5, maxLength: 200 },
+  phone: {
+    type: "string",
+    required: false,
+    pattern: PHONE_REGEX,
+    patternMessage: "phone must be a 10-digit number",
+  },
+};
+
+const productCreateSchema = {
+  name: { type: "string", required: true, minLength: 2, maxLength: 120 },
+  brand: { type: "string", required: true, minLength: 1, maxLength: 80 },
+  category: { type: "string", required: true, lowercase: true, minLength: 2, maxLength: 50 },
+  sku: { type: "string", required: false, nullable: true, minLength: 1, maxLength: 64 },
+  price: { type: "number", required: true, min: 0 },
+  stock: { type: "number", required: false, integer: true, min: 0, max: 1000000 },
+  attributes: { type: "attributes", required: false },
+};
+
+const listStoreProductsQuerySchema = {
+  category: { type: "string", lowercase: true, minLength: 1, maxLength: 50 },
+  page: { type: "integer", min: 1, default: 1 },
+  limit: { type: "integer", min: 1, max: 100, default: 20 },
+};
+
+export function createStoreRouter() {
+  const router = Router();
+
+  router.post(
+    "/",
+    requireAuth,
+    validateBody(storeCreateSchema, {
+      forbiddenMessages: {
+        createdBy: "createdBy cannot be set by client",
+      },
+    }),
+    async (req, res, next) => {
+      try {
+        const store = await createStore({ userId: req.user.id, data: req.body });
+        return res.status(201).json(store);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.get("/", requireAuth, async (req, res, next) => {
+    try {
+      const stores = await listStoresByOwner({ userId: req.user.id });
+      return res.status(200).json(stores);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/:storeId", validateObjectId("storeId"), async (req, res, next) => {
+    try {
+      const store = await getPublicStoreById({ storeId: req.params.storeId });
+      return res.status(200).json(store);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.patch(
+    "/:storeId",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateBody(storeUpdateSchema, {
+      minFields: 1,
+      forbiddenMessages: {
+        createdBy: "createdBy cannot be modified",
+      },
+    }),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const updated = await updateStore({ store: req.store, updates: req.body });
+        return res.status(200).json(updated);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.delete(
+    "/:storeId",
+    requireAuth,
+    validateObjectId("storeId"),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const result = await deleteStore({
+          storeId: req.params.storeId,
+          userId: req.user.id,
+        });
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.post(
+    "/:storeId/products",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateBody(productCreateSchema),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const product = await createProduct({
+          storeId: req.params.storeId,
+          data: req.body,
+        });
+        return res.status(201).json(product);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.get(
+    "/:storeId/products",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateQuery(listStoreProductsQuerySchema),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const { category, page, limit } = req.validatedQuery;
+        const result = await listStoreProducts({
+          storeId: req.params.storeId,
+          category,
+          page,
+          limit,
+        });
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  return router;
+}

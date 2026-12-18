@@ -84,14 +84,6 @@ export function createAuthRouter({ loginLimiter, signupLimiter }) {
           user: formatAuthUser(user),
         });
       } catch (err) {
-        if (err?.code === 11000) {
-          return res.status(409).json({
-            error: {
-              code: "CONFLICT",
-              message: "An account with this email already exists",
-            },
-          });
-        }
         return next(err);
       }
     }
