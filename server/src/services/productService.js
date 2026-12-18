@@ -6,6 +6,7 @@ import { now } from "../config/clock.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { assertProductStoreOwner } from "../middleware/requireStoreOwner.js";
 import { formatPublicProduct } from "./searchService.js";
+import { releaseExpiredReservations } from "./expiryService.js";
 
 const MAX_STOCK = 1000000;
 
@@ -45,11 +46,13 @@ export async function updateProductMetadata({ product, updates }) {
 }
 
 export async function deleteProduct({ productId, userId }) {
+  await assertProductStoreOwner({ productId, userId });
+  await releaseExpiredReservations({ filter: { productId }, limit: 100 });
+
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
       await assertProductStoreOwner({ productId, userId, session });
-      // Step 6 adds read-time release of expired holds before this active-reservation check.
       const activeHold = await Reservation.exists({
         productId,
         status: "active",
@@ -64,7 +67,10 @@ export async function deleteProduct({ productId, userId }) {
         );
       }
 
-      await Product.deleteOne({ _id: productId }).session(session);
+      const deleted = await Product.findOneAndDelete({ _id: productId }, { session });
+      if (!deleted) {
+        throw new AppError(404, "NOT_FOUND", "Product not found");
+      }
     });
     return { deleted: true, id: productId };
   } finally {
@@ -105,7 +111,7 @@ export async function adjustProductStock({ productId, userId, delta }) {
 }
 
 export async function getPublicProductById({ productId }) {
-  // Step 6 inserts the bounded read-time expiry release here (SPEC section 10). Not implemented in Step 5.
+  await releaseExpiredReservations({ filter: { productId }, limit: 100 });
 
   const product = await Product.findById(productId)
     .select("storeId name brand category sku price stock attributes createdAt updatedAt")

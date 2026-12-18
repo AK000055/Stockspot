@@ -8,6 +8,7 @@ import { AppError } from "../middleware/errorHandler.js";
 import { assertStoreOwner } from "../middleware/requireStoreOwner.js";
 import { verifyToken } from "./authService.js";
 import { generateReservationToken, hashToken, tokensMatch } from "../utils/token.js";
+import { expireReservation, releaseExpiredReservations } from "./expiryService.js";
 
 const RESERVATION_TOKEN_REGEX = /^[A-Za-z0-9_-]{32,128}$/;
 
@@ -83,6 +84,8 @@ export async function createReservation({
   shopperPhone,
   quantity,
 }) {
+  await releaseExpiredReservations({ filter: { productId }, limit: 100 });
+
   const session = await mongoose.startSession();
   let createdReservation = null;
   let issuedToken = null;
@@ -148,9 +151,17 @@ export async function createReservation({
 }
 
 export async function getReservationForRequest(reservationId, req) {
-  const reservation = await Reservation.findById(reservationId);
+  let reservation = await Reservation.findById(reservationId);
   if (!reservation) {
     throw new AppError(404, "NOT_FOUND", "Reservation not found");
+  }
+
+  if (reservation.status === "active" && reservation.expiresAt.getTime() <= now()) {
+    await expireReservation(reservation._id);
+    reservation = await Reservation.findById(reservationId);
+    if (!reservation) {
+      throw new AppError(404, "NOT_FOUND", "Reservation not found");
+    }
   }
 
   await authorizeReservationAccess(req, reservation);
@@ -164,6 +175,11 @@ export async function cancelReservation(reservationId, req) {
   }
 
   await authorizeReservationAccess(req, existing);
+
+  if (existing.status === "active" && existing.expiresAt.getTime() <= now()) {
+    await expireReservation(existing._id);
+    throw new AppError(409, "CONFLICT", "Reservation has expired");
+  }
 
   const session = await mongoose.startSession();
   let updatedReservation = null;
@@ -220,6 +236,11 @@ export async function pickupReservation(reservationId, ownerUserId) {
     throw new AppError(403, "FORBIDDEN", "You do not own this store");
   }
 
+  if (reservation.status === "active" && reservation.expiresAt.getTime() <= now()) {
+    await expireReservation(reservation._id);
+    throw new AppError(409, "CONFLICT", "Reservation has expired");
+  }
+
   const currentNow = new Date(now());
   const pickedUp = await Reservation.findOneAndUpdate(
     {
@@ -249,6 +270,7 @@ export async function listStoreReservations(
   { status, page, limit }
 ) {
   await assertStoreOwner({ storeId, userId: ownerUserId });
+  await releaseExpiredReservations({ filter: { storeId }, limit: 100 });
 
   const filter = { storeId };
   if (status) {

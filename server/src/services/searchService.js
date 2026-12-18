@@ -2,6 +2,7 @@ import Store from "../models/Store.js";
 import Product from "../models/Product.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { escapeRegex } from "../utils/regex.js";
+import { releaseExpiredReservations } from "./expiryService.js";
 
 const PIN_CODE_REGEX = /^\d{6}$/;
 const ATTRIBUTE_KEY_REGEX = /^[a-z0-9_]{1,30}$/;
@@ -293,7 +294,7 @@ export function parseSearchQuery(rawQuery = {}) {
 export async function searchProducts(rawQuery) {
   const filters = parseSearchQuery(rawQuery);
 
-  // Step 6 inserts the bounded read-time expiry release here (SPEC section 10). Not implemented in Step 5.
+  await releaseExpiredReservations({ limit: 100 });
 
   const productFilter = {
     stock: filters.inStockOnly ? { $gt: 0 } : { $gte: 0 },

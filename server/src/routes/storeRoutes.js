@@ -15,6 +15,7 @@ import {
 } from "../services/storeService.js";
 import { createProduct, listStoreProducts } from "../services/productService.js";
 import { listStoreReservations } from "../services/reservationService.js";
+import { releaseExpiredReservations } from "../services/expiryService.js";
 
 const PIN_CODE_REGEX = /^\d{6}$/;
 const PHONE_REGEX = /^\d{10}$/;
@@ -172,6 +173,10 @@ export function createStoreRouter() {
     requireStoreOwner("storeId"),
     async (req, res, next) => {
       try {
+        await releaseExpiredReservations({
+          filter: { storeId: req.params.storeId },
+          limit: 100,
+        });
         const { category, page, limit } = req.validatedQuery;
         const result = await listStoreProducts({
           storeId: req.params.storeId,

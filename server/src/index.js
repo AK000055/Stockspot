@@ -2,9 +2,11 @@ import mongoose from "mongoose";
 import env from "./config/env.js";
 import { connectDB } from "./config/db.js";
 import { createApp } from "./app.js";
+import { startExpirySweep } from "./jobs/expirySweep.js";
 
 const app = createApp({ bodyLimit: env.BODY_LIMIT });
 let server;
+let stopSweep;
 let shuttingDown = false;
 
 async function shutdown(signal) {
@@ -13,6 +15,10 @@ async function shutdown(signal) {
   console.log(`Received ${signal}. Shutting down gracefully...`);
 
   try {
+    if (stopSweep) {
+      stopSweep();
+      stopSweep = null;
+    }
     if (server) {
       await new Promise((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -34,6 +40,10 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 async function start() {
   try {
     await connectDB(env.MONGODB_URI);
+    stopSweep = startExpirySweep({
+      intervalMs: env.EXPIRY_SWEEP_INTERVAL_MS,
+      batchSize: env.EXPIRY_BATCH_SIZE,
+    });
     server = app.listen(env.PORT, () => {
       console.log(`StockSpot server listening on port ${env.PORT}`);
     });
