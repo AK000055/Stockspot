@@ -1,4 +1,5 @@
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -685,6 +686,108 @@ describe("Reservations, atomic stock, and token auth", () => {
       expect(rawBodyNoCtPickup.status).toBe(400);
       expect(rawBodyNoCtPickup.body.error.code).toBe("VALIDATION_ERROR");
       expect((await Reservation.findById(hPickupBad.id)).status).toBe("active");
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  });
+
+  it("Part 2a-d (Empty-body edge cases): tests Content-Length 0, empty application/json, chunked empty, and whitespace-only JSON on cancel and pickup with no side effects", async () => {
+    const owner = await signupAdmin("Owner", "empty-edge@example.com");
+    const { product } = await createStoreAndProduct(owner.token, 10);
+
+    const srv = await new Promise((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const port = srv.address().port;
+
+    const sendRawSocketHttp = (rawRequest) =>
+      new Promise((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1", () => {
+          socket.write(rawRequest);
+        });
+        let raw = "";
+        socket.on("data", (chunk) => {
+          raw += chunk.toString("utf8");
+        });
+        socket.on("end", () => {
+          const splitIndex = raw.indexOf("\r\n\r\n");
+          const head = splitIndex >= 0 ? raw.slice(0, splitIndex) : raw;
+          const bodyStr = splitIndex >= 0 ? raw.slice(splitIndex + 4) : "";
+          const status = Number.parseInt(head.split(" ")[1], 10);
+          resolve({ status, body: bodyStr ? JSON.parse(bodyStr) : null });
+        });
+        socket.on("error", reject);
+      });
+
+    try {
+      // Case a: Content-Length: 0, no body, no Content-Type -> 200 on cancel and pickup
+      const hCancelA = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const cancelA = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hCancelA.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hCancelA.reservationToken}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(cancelA.status).toBe(200);
+      expect(cancelA.body.status).toBe("cancelled");
+
+      const hPickupA = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const pickupA = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hPickupA.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(pickupA.status).toBe(200);
+      expect(pickupA.body.status).toBe("picked_up");
+
+      // Case b: exact empty body "" (0 bytes) sent as application/json -> 200 on cancel and pickup
+      const hCancelB = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const cancelB = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hCancelB.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hCancelB.reservationToken}\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(cancelB.status).toBe(200);
+      expect(cancelB.body.status).toBe("cancelled");
+
+      const hPickupB = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const pickupB = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hPickupB.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(pickupB.status).toBe(200);
+      expect(pickupB.body.status).toBe("picked_up");
+
+      // Case c: Transfer-Encoding: chunked with empty body and no Content-Type -> 400 VALIDATION_ERROR; stock & status unchanged
+      const hShared = (await request(app).post("/api/reservations").send(reservationPayload(product.id, { quantity: 2 }))).body;
+      const stockBeforeRejects = (await Product.findById(product.id)).stock;
+
+      const cancelC = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hShared.reservationToken}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`
+      );
+      expect(cancelC.status).toBe(400);
+      expect(cancelC.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hShared.id)).status).toBe("active");
+      expect((await Product.findById(product.id)).stock).toBe(stockBeforeRejects);
+
+      const pickupC = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hShared.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`
+      );
+      expect(pickupC.status).toBe(400);
+      expect(pickupC.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hShared.id)).status).toBe("active");
+      expect((await Product.findById(product.id)).stock).toBe(stockBeforeRejects);
+
+      // Case d: whitespace-only body ("   ") sent as application/json -> 400 VALIDATION_ERROR (Malformed JSON); stock & status unchanged
+      const cancelD = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hShared.reservationToken}\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   `
+      );
+      expect(cancelD.status).toBe(400);
+      expect(cancelD.body.error.code).toBe("VALIDATION_ERROR");
+      expect(cancelD.body.error.message).toBe("Malformed JSON");
+      expect((await Reservation.findById(hShared.id)).status).toBe("active");
+      expect((await Product.findById(product.id)).stock).toBe(stockBeforeRejects);
+
+      const pickupD = await sendRawSocketHttp(
+        `PATCH /api/reservations/${hShared.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   `
+      );
+      expect(pickupD.status).toBe(400);
+      expect(pickupD.body.error.code).toBe("VALIDATION_ERROR");
+      expect(pickupD.body.error.message).toBe("Malformed JSON");
+      expect((await Reservation.findById(hShared.id)).status).toBe("active");
+      expect((await Product.findById(product.id)).stock).toBe(stockBeforeRejects);
     } finally {
       await new Promise((resolve) => srv.close(resolve));
     }

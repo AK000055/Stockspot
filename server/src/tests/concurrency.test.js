@@ -200,4 +200,74 @@ describe("Concurrency invariants", () => {
     expect((await Product.findById(product.id)).stock).toBe(4);
     expect((await Reservation.findById(reserveRes.body.id)).status).toBe("expired");
   });
+
+  it("delete-first: reservation after committed delete is rejected and leaves no active hold", async () => {
+    const owner = await signupAdmin("delete-first@example.com");
+    const { product } = await createStoreAndProduct(owner.token, 2);
+
+    const delRes = await request(app)
+      .delete(`/api/products/${product.id}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body).toEqual({ deleted: true, id: product.id });
+    expect(await Product.findById(product.id)).toBeNull();
+
+    const reserveRes = await request(app).post("/api/reservations").send({
+      productId: product.id,
+      shopperName: "Rohan Mehta",
+      shopperPhone: "9123456789",
+      quantity: 1,
+    });
+    expect(reserveRes.status).toBe(404);
+    expect(reserveRes.body.error.code).toBe("NOT_FOUND");
+
+    expect(await Product.countDocuments({ _id: product.id })).toBe(0);
+    expect(
+      await Reservation.countDocuments({ productId: product.id, status: "active" })
+    ).toBe(0);
+    expect(await Reservation.countDocuments({ productId: product.id })).toBe(0);
+  });
+
+  it("active hold blocks delete until cancelled, then delete succeeds with no orphaned active holds", async () => {
+    const owner = await signupAdmin("hold-blocks-delete@example.com");
+    const { product } = await createStoreAndProduct(owner.token, 2);
+
+    const reserveRes = await request(app).post("/api/reservations").send({
+      productId: product.id,
+      shopperName: "Rohan Mehta",
+      shopperPhone: "9123456789",
+      quantity: 1,
+    });
+    expect(reserveRes.status).toBe(201);
+    expect((await Product.findById(product.id)).stock).toBe(1);
+
+    const blockedDel = await request(app)
+      .delete(`/api/products/${product.id}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+    expect(blockedDel.status).toBe(409);
+    expect(blockedDel.body.error.code).toBe("CONFLICT");
+
+    // Proof of no side effects on rejected delete
+    const prodAfterBlockedDel = await Product.findById(product.id);
+    expect(prodAfterBlockedDel).not.toBeNull();
+    expect(prodAfterBlockedDel.stock).toBe(1);
+    expect((await Reservation.findById(reserveRes.body.id)).status).toBe("active");
+
+    const cancelRes = await request(app)
+      .patch(`/api/reservations/${reserveRes.body.id}/cancel`)
+      .set("X-Reservation-Token", reserveRes.body.reservationToken);
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.status).toBe("cancelled");
+    expect((await Product.findById(product.id)).stock).toBe(2);
+
+    const okDel = await request(app)
+      .delete(`/api/products/${product.id}`)
+      .set("Authorization", `Bearer ${owner.token}`);
+    expect(okDel.status).toBe(200);
+    expect(okDel.body).toEqual({ deleted: true, id: product.id });
+    expect(await Product.findById(product.id)).toBeNull();
+    expect(
+      await Reservation.countDocuments({ productId: product.id, status: "active" })
+    ).toBe(0);
+  });
 });
