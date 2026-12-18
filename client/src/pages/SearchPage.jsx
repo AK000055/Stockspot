@@ -1,0 +1,794 @@
+// Shopper product search page with allowlisted filters, pagination, and Reserve bottom sheet.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { MapPin, PackageSearch, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { toast } from "sonner";
+import { createReservation, getPublicProduct, searchProducts } from "../api/endpoints.js";
+import { ATTRIBUTE_KEY_REGEX } from "../lib/query.js";
+import { setHoldToken } from "../lib/storage.js";
+import Badge from "../components/Badge.jsx";
+import BottomSheet from "../components/BottomSheet.jsx";
+import Button from "../components/Button.jsx";
+import Card from "../components/Card.jsx";
+import EmptyState from "../components/EmptyState.jsx";
+import ErrorState from "../components/ErrorState.jsx";
+import Field from "../components/Field.jsx";
+import IconButton from "../components/IconButton.jsx";
+import Input from "../components/Input.jsx";
+import PriceText from "../components/PriceText.jsx";
+import Select from "../components/Select.jsx";
+import Skeleton from "../components/Skeleton.jsx";
+import Stepper from "../components/Stepper.jsx";
+import StockBadge from "../components/StockBadge.jsx";
+
+const PAGE_LIMIT = 20;
+
+const INITIAL_FILTERS = {
+  q: "",
+  city: "",
+  pinCode: "",
+  mallName: "",
+  category: "",
+  brand: "",
+  minPrice: "",
+  maxPrice: "",
+  attributes: [],
+  inStockOnly: true,
+  sort: "price_asc",
+  page: 1,
+};
+
+function validateSearchDraft(draft) {
+  if (draft.pinCode.trim() && !/^\d{6}$/.test(draft.pinCode.trim())) {
+    return "PIN code must be a 6-digit number.";
+  }
+  const hasMin = draft.minPrice !== "";
+  const hasMax = draft.maxPrice !== "";
+  const minVal = hasMin ? Number(draft.minPrice) : null;
+  const maxVal = hasMax ? Number(draft.maxPrice) : null;
+  if (hasMin && (!Number.isFinite(minVal) || minVal < 0)) {
+    return "Minimum price must be 0 or higher.";
+  }
+  if (hasMax && (!Number.isFinite(maxVal) || maxVal < 0)) {
+    return "Maximum price must be 0 or higher.";
+  }
+  if (minVal !== null && maxVal !== null && minVal > maxVal) {
+    return "Minimum price cannot be greater than maximum price.";
+  }
+  return "";
+}
+
+export default function SearchPage() {
+  const navigate = useNavigate();
+
+  const [draft, setDraft] = useState(INITIAL_FILTERS);
+  const [applied, setApplied] = useState(INITIAL_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterValidationError, setFilterValidationError] = useState("");
+
+  const [attrKeyInput, setAttrKeyInput] = useState("");
+  const [attrValueInput, setAttrValueInput] = useState("");
+  const [attrInputError, setAttrInputError] = useState("");
+
+  const [results, setResults] = useState({
+    items: [],
+    page: 1,
+    limit: PAGE_LIMIT,
+    totalItems: 0,
+    totalPages: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+
+  const [reserveItem, setReserveItem] = useState(null);
+  const [shopperName, setShopperName] = useState("");
+  const [shopperPhone, setShopperPhone] = useState("");
+  const [quantity, setQuantity] = useState(1);
+  const [reserveErrors, setReserveErrors] = useState({});
+  const [reserveServerError, setReserveServerError] = useState("");
+  const [submittingReserve, setSubmittingReserve] = useState(false);
+
+  const runSearch = useCallback(async (queryFilters) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await searchProducts({ ...queryFilters, limit: PAGE_LIMIT });
+      setResults({
+        items: Array.isArray(data?.items) ? data.items : [],
+        page: data?.page || queryFilters.page || 1,
+        limit: data?.limit || PAGE_LIMIT,
+        totalItems: data?.totalItems ?? 0,
+        totalPages: data?.totalPages ?? 0,
+      });
+    } catch (err) {
+      setLoadError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    runSearch(applied);
+  }, [applied, runSearch]);
+
+  function handleApplySearch(event) {
+    if (event) event.preventDefault();
+    const msg = validateSearchDraft(draft);
+    if (msg) {
+      setFilterValidationError(msg);
+      return;
+    }
+    setFilterValidationError("");
+    setApplied({ ...draft, page: 1 });
+  }
+
+  function handleResetFilters() {
+    setDraft(INITIAL_FILTERS);
+    setAttrKeyInput("");
+    setAttrValueInput("");
+    setAttrInputError("");
+    setFilterValidationError("");
+    setApplied(INITIAL_FILTERS);
+  }
+
+  function handleAddAttribute() {
+    const cleanKey = attrKeyInput.trim().toLowerCase();
+    const cleanVal = attrValueInput.trim();
+    if (!cleanKey || !ATTRIBUTE_KEY_REGEX.test(cleanKey)) {
+      setAttrInputError("Key must be 1 to 30 lowercase letters, numbers, or underscores.");
+      return;
+    }
+    if (!cleanVal || cleanVal.length > 60) {
+      setAttrInputError("Value must be 1 to 60 characters.");
+      return;
+    }
+    if (draft.attributes.length >= 10 && !draft.attributes.some((a) => a.key === cleanKey)) {
+      setAttrInputError("At most 10 attribute filters can be added.");
+      return;
+    }
+
+    const withoutDup = draft.attributes.filter((a) => a.key !== cleanKey);
+    const nextAttrs = [...withoutDup, { key: cleanKey, value: cleanVal }];
+    const nextDraft = { ...draft, attributes: nextAttrs, page: 1 };
+    setDraft(nextDraft);
+    setAttrKeyInput("");
+    setAttrValueInput("");
+    setAttrInputError("");
+
+    const msg = validateSearchDraft(nextDraft);
+    if (!msg) {
+      setFilterValidationError("");
+      setApplied(nextDraft);
+    }
+  }
+
+  function handleRemoveAttribute(keyToRemove) {
+    const nextAttrs = draft.attributes.filter((a) => a.key !== keyToRemove);
+    const nextDraft = { ...draft, attributes: nextAttrs, page: 1 };
+    setDraft(nextDraft);
+    const msg = validateSearchDraft(nextDraft);
+    if (!msg) {
+      setFilterValidationError("");
+      setApplied(nextDraft);
+    }
+  }
+
+  function openReserveSheet(item) {
+    setReserveItem(item);
+    setShopperName("");
+    setShopperPhone("");
+    setQuantity(1);
+    setReserveErrors({});
+    setReserveServerError("");
+  }
+
+  async function handleSubmitReserve(event) {
+    event.preventDefault();
+    if (!reserveItem) return;
+
+    const nextErrors = {};
+    const trimmedName = shopperName.trim();
+    const trimmedPhone = shopperPhone.trim();
+    const maxQty = Math.min(10, Math.max(0, Number(reserveItem.stock || 0)));
+    const parsedQty = Number(quantity);
+
+    if (trimmedName.length < 2 || trimmedName.length > 80) {
+      nextErrors.shopperName = "Enter your full name (2 to 80 characters).";
+    }
+    if (!/^\d{10}$/.test(trimmedPhone)) {
+      nextErrors.shopperPhone = "Enter a valid 10-digit mobile number.";
+    }
+    if (!Number.isInteger(parsedQty) || parsedQty < 1 || parsedQty > maxQty) {
+      nextErrors.quantity =
+        maxQty > 0
+          ? `Choose a quantity between 1 and ${maxQty}.`
+          : "This item is no longer in stock.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setReserveErrors(nextErrors);
+      return;
+    }
+
+    setReserveErrors({});
+    setReserveServerError("");
+    setSubmittingReserve(true);
+
+    try {
+      const created = await createReservation({
+        productId: reserveItem.id,
+        shopperName: trimmedName,
+        shopperPhone: trimmedPhone,
+        quantity: parsedQty,
+      });
+
+      if (created?.id && created?.reservationToken) {
+        setHoldToken(created.id, created.reservationToken);
+      }
+
+      toast.success("Hold created for 30 minutes");
+      setReserveItem(null);
+      navigate(`/holds/${created.id}`);
+    } catch (err) {
+      if (err.status === 409) {
+        let latestStock = null;
+        try {
+          const latestProduct = await getPublicProduct(reserveItem.id);
+          if (typeof latestProduct?.stock === "number") {
+            latestStock = latestProduct.stock;
+          }
+        } catch {
+          latestStock = null;
+        }
+
+        if (latestStock !== null) {
+          setReserveItem((prev) => (prev ? { ...prev, stock: latestStock } : prev));
+          setQuantity((prevQty) =>
+            latestStock > 0 ? Math.min(Number(prevQty) || 1, Math.min(10, latestStock)) : 1
+          );
+          setReserveServerError(
+            latestStock > 0
+              ? `Only ${latestStock} left in stock right now.`
+              : "Only 0 left — this item just went out of stock."
+          );
+        } else {
+          setReserveServerError(err.message || "Only 0 left for this quantity.");
+        }
+        runSearch(applied);
+      } else if (err.details?.length) {
+        const mapped = {};
+        for (const detail of err.details) {
+          if (detail.field) mapped[detail.field] = detail.message;
+        }
+        setReserveErrors(mapped);
+        setReserveServerError(err.message || "Check your reservation details.");
+      } else {
+        setReserveServerError(err.message || "Could not create reservation.");
+      }
+    } finally {
+      setSubmittingReserve(false);
+    }
+  }
+
+  const activeChipCount = useMemo(() => {
+    let count = applied.attributes.length;
+    for (const key of ["city", "pinCode", "mallName", "category", "brand", "minPrice", "maxPrice"]) {
+      if (String(applied[key] || "").trim()) count += 1;
+    }
+    if (!applied.inStockOnly) count += 1;
+    return count;
+  }, [applied]);
+
+  const pageNumbers = useMemo(() => {
+    const total = results.totalPages || 0;
+    const current = results.page || 1;
+    if (total <= 1) return [];
+    const pages = [];
+    const start = Math.max(1, current - 2);
+    const end = Math.min(total, start + 4);
+    for (let p = start; p <= end; p += 1) {
+      pages.push(p);
+    }
+    return pages;
+  }, [results.page, results.totalPages]);
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-2">
+        <h1 className="text-[26px] sm:text-[34px] font-bold tracking-tight text-[#1C1917]">
+          Find nearby store stock right now
+        </h1>
+        <p className="max-w-2xl text-[15px] text-[#57534E]">
+          Search real-time local inventory across shoes, watches, clothing, luggage, and more. Reserve
+          in-store for 30 minutes without creating an account.
+        </p>
+      </section>
+
+      <section
+        aria-label="Search and filter products"
+        className="sticky top-16 z-20 rounded-[14px] border border-[#E7E5E4] bg-white/95 p-4 shadow-sm backdrop-blur-sm"
+      >
+        <form onSubmit={handleApplySearch} className="space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+            <div className="flex-1">
+              <label htmlFor="search-q" className="sr-only">
+                Search products or brands
+              </label>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="search-q"
+                  value={draft.q}
+                  maxLength={100}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, q: e.target.value }))}
+                  placeholder="Search product or brand (e.g. Nike, Casio, Samsonite)"
+                  className="pl-10"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:flex lg:items-center">
+              <div className="sm:w-44">
+                <label htmlFor="search-sort" className="sr-only">
+                  Sort order
+                </label>
+                <Select
+                  id="search-sort"
+                  value={draft.sort}
+                  onChange={(e) => {
+                    const nextSort = e.target.value;
+                    const nextDraft = { ...draft, sort: nextSort, page: 1 };
+                    setDraft(nextDraft);
+                    if (!validateSearchDraft(nextDraft)) {
+                      setFilterValidationError("");
+                      setApplied(nextDraft);
+                    }
+                  }}
+                >
+                  <option value="price_asc">Price: low to high</option>
+                  <option value="price_desc">Price: high to low</option>
+                  <option value="stock_desc">Stock: highest first</option>
+                  <option value="newest">Newest first</option>
+                </Select>
+              </div>
+
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] border border-[#E7E5E4] bg-white px-3.5 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]">
+                <input
+                  type="checkbox"
+                  checked={draft.inStockOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    const nextDraft = { ...draft, inStockOnly: checked, page: 1 };
+                    setDraft(nextDraft);
+                    if (!validateSearchDraft(nextDraft)) {
+                      setFilterValidationError("");
+                      setApplied(nextDraft);
+                    }
+                  }}
+                  className="h-4 w-4 accent-[#0F766E]"
+                />
+                <span>In stock only</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen((prev) => !prev)}
+                  className="flex-1 lg:flex-none"
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                  <span>Filters{activeChipCount > 0 ? ` (${activeChipCount})` : ""}</span>
+                </Button>
+                <Button type="submit" variant="primary">
+                  Search
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {filtersOpen ? (
+            <div className="space-y-4 border-t border-[#E7E5E4] pt-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="City" htmlFor="filter-city">
+                  <Input
+                    id="filter-city"
+                    maxLength={60}
+                    placeholder="e.g. bengaluru"
+                    value={draft.city}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, city: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="PIN code" htmlFor="filter-pin">
+                  <Input
+                    id="filter-pin"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="e.g. 560001"
+                    value={draft.pinCode}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, pinCode: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="Mall name" htmlFor="filter-mall">
+                  <Input
+                    id="filter-mall"
+                    maxLength={100}
+                    placeholder="e.g. Orion Mall"
+                    value={draft.mallName}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, mallName: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="Category" htmlFor="filter-category">
+                  <Input
+                    id="filter-category"
+                    maxLength={50}
+                    placeholder="e.g. shoes, watches"
+                    value={draft.category}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, category: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="Brand" htmlFor="filter-brand">
+                  <Input
+                    id="filter-brand"
+                    maxLength={80}
+                    placeholder="e.g. Nike"
+                    value={draft.brand}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, brand: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="Min price (₹)" htmlFor="filter-min-price">
+                  <Input
+                    id="filter-min-price"
+                    type="number"
+                    min="0"
+                    placeholder="0"
+                    value={draft.minPrice}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, minPrice: e.target.value }))}
+                  />
+                </Field>
+
+                <Field label="Max price (₹)" htmlFor="filter-max-price">
+                  <Input
+                    id="filter-max-price"
+                    type="number"
+                    min="0"
+                    placeholder="Any"
+                    value={draft.maxPrice}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, maxPrice: e.target.value }))}
+                  />
+                </Field>
+              </div>
+
+              <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3">
+                <p className="mb-2 text-[13px] font-medium text-[#1C1917]">
+                  Variant attribute filter (optional, max 10)
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="flex-1">
+                    <Field label="Attribute key" htmlFor="attr-key-input">
+                      <Input
+                        id="attr-key-input"
+                        maxLength={30}
+                        placeholder="e.g. size, color, strap"
+                        value={attrKeyInput}
+                        onChange={(e) => setAttrKeyInput(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <div className="flex-1">
+                    <Field label="Attribute value" htmlFor="attr-value-input">
+                      <Input
+                        id="attr-value-input"
+                        maxLength={60}
+                        placeholder="e.g. UK 9, resin"
+                        value={attrValueInput}
+                        onChange={(e) => setAttrValueInput(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <Button type="button" variant="secondary" onClick={handleAddAttribute}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>Add attribute</span>
+                  </Button>
+                </div>
+                {attrInputError ? (
+                  <p role="alert" className="mt-2 text-[13px] text-[#B91C1C]">
+                    {attrInputError}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <Button type="button" variant="ghost" size="sm" onClick={handleResetFilters}>
+                  Reset all filters
+                </Button>
+                <Button type="submit" variant="primary" size="sm">
+                  Apply filters
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {draft.attributes.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {draft.attributes.map((attr) => (
+                <span
+                  key={attr.key}
+                  className="inline-flex items-center gap-1.5 rounded-[999px] border border-[#99F6E4] bg-[#CCFBF1] pl-3 pr-1 py-0.5 text-[13px] font-medium text-[#115E59]"
+                >
+                  <span>
+                    {attr.key}: {attr.value}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove attribute ${attr.key}`}
+                    onClick={() => handleRemoveAttribute(attr.key)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-[#99F6E4]/60 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          {filterValidationError ? (
+            <p role="alert" className="text-[13px] font-medium text-[#B91C1C]">
+              {filterValidationError}
+            </p>
+          ) : null}
+        </form>
+      </section>
+
+      {!loading && !loadError ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#57534E]">
+          <span>
+            {results.totalItems} {results.totalItems === 1 ? "product" : "products"} found
+          </span>
+          {activeChipCount > 0 || applied.q ? (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="min-h-[44px] px-2 font-medium text-[#0F766E] hover:underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {loading ? <Skeleton count={6} variant="card" /> : null}
+
+      {!loading && loadError ? (
+        <ErrorState
+          title="Could not search local inventory"
+          message={loadError.message}
+          code={loadError.code}
+          onRetry={() => runSearch(applied)}
+        />
+      ) : null}
+
+      {!loading && !loadError && results.items.length === 0 ? (
+        <EmptyState
+          icon={PackageSearch}
+          title="Nothing found"
+          description="No products match these filters. Try widening your location or removing a filter."
+          actionLabel="Clear filters"
+          onAction={handleResetFilters}
+        />
+      ) : null}
+
+      {!loading && !loadError && results.items.length > 0 ? (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {results.items.map((item) => {
+              const attrPairs = Object.entries(item.attributes || {});
+              return (
+                <Card key={item.id} interactive className="flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E]">
+                          {item.brand} · {item.category}
+                        </p>
+                        <h2 className="mt-0.5 text-[17px] font-semibold leading-snug text-[#1C1917]">
+                          {item.name}
+                        </h2>
+                      </div>
+                      <StockBadge stock={item.stock} className="shrink-0" />
+                    </div>
+
+                    {attrPairs.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {attrPairs.map(([key, val]) => (
+                          <Badge key={key}>
+                            {key}: {val}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-3 border-t border-[#E7E5E4] pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <PriceText value={item.price} className="text-[20px]" />
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={Number(item.stock) <= 0}
+                        onClick={() => openReserveSheet(item)}
+                      >
+                        {Number(item.stock) > 0 ? "Reserve" : "Out of stock"}
+                      </Button>
+                    </div>
+
+                    {item.store ? (
+                      <div className="flex items-start gap-2 text-[13px] text-[#57534E]">
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                        <span>
+                          <strong className="font-medium text-[#1C1917]">{item.store.name}</strong>
+                          {" · "}
+                          {item.store.mallName
+                            ? `${item.store.mallName}, ${item.store.city}`
+                            : `${item.store.city} (${item.store.pinCode})`}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+
+          {results.totalPages > 1 ? (
+            <nav
+              aria-label="Search pagination"
+              className="flex flex-wrap items-center justify-between gap-3 pt-2"
+            >
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={results.page <= 1}
+                onClick={() => setApplied((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              >
+                Previous
+              </Button>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pageNumbers.map((pageNum) => (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    aria-current={pageNum === results.page ? "page" : undefined}
+                    onClick={() => setApplied((prev) => ({ ...prev, page: pageNum }))}
+                    className={`min-h-[44px] min-w-[44px] rounded-[10px] px-3 text-[14px] font-medium cursor-pointer ${
+                      pageNum === results.page
+                        ? "bg-[#0F766E] text-white"
+                        : "border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4]"
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={results.page >= results.totalPages}
+                onClick={() =>
+                  setApplied((prev) => ({
+                    ...prev,
+                    page: Math.min(results.totalPages, prev.page + 1),
+                  }))
+                }
+              >
+                Next
+              </Button>
+            </nav>
+          ) : null}
+        </>
+      ) : null}
+
+      <BottomSheet
+        open={Boolean(reserveItem)}
+        onClose={() => !submittingReserve && setReserveItem(null)}
+        title={reserveItem ? `Reserve ${reserveItem.name}` : "Reserve item"}
+        description="Free 30-minute store pickup hold. Pay when you collect in store."
+      >
+        {reserveItem ? (
+          <form onSubmit={handleSubmitReserve} noValidate className="space-y-4">
+            <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[14px] font-semibold text-[#1C1917]">
+                  {reserveItem.brand} · {reserveItem.name}
+                </span>
+                <PriceText value={reserveItem.price} />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[13px] text-[#57534E]">
+                <span>{reserveItem.store?.name}</span>
+                <StockBadge stock={reserveItem.stock} />
+              </div>
+            </div>
+
+            {reserveServerError ? (
+              <div
+                role="alert"
+                className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+              >
+                {reserveServerError}
+              </div>
+            ) : null}
+
+            <Field label="Your name" htmlFor="reserve-name" required error={reserveErrors.shopperName}>
+              <Input
+                id="reserve-name"
+                data-autofocus
+                maxLength={80}
+                value={shopperName}
+                onChange={(e) => setShopperName(e.target.value)}
+                placeholder="e.g. Aarav Mehta"
+              />
+            </Field>
+
+            <Field
+              label="Phone number"
+              htmlFor="reserve-phone"
+              required
+              hint="10-digit mobile number for store pickup check-in"
+              error={reserveErrors.shopperPhone}
+            >
+              <Input
+                id="reserve-phone"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                value={shopperPhone}
+                onChange={(e) => setShopperPhone(e.target.value)}
+                placeholder="9876543210"
+              />
+            </Field>
+
+            <Field label="Quantity" htmlFor="reserve-quantity" required error={reserveErrors.quantity}>
+              <Stepper
+                id="reserve-quantity"
+                label="Reservation quantity"
+                value={quantity}
+                min={1}
+                max={Math.max(1, Math.min(10, Number(reserveItem.stock || 1)))}
+                onChange={setQuantity}
+              />
+            </Field>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submittingReserve}
+                onClick={() => setReserveItem(null)}
+              >
+                Close
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={submittingReserve || Number(reserveItem.stock) <= 0}
+              >
+                {submittingReserve ? "Reserving..." : "Confirm 30-min hold"}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </BottomSheet>
+    </div>
+  );
+}

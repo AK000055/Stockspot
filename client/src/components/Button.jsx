@@ -1,0 +1,40 @@
+// Primary, secondary, ghost, and destructive action button with accessible tap target.
+export default function Button({
+  children,
+  variant = "primary",
+  size = "md",
+  type = "button",
+  className = "",
+  disabled = false,
+  ...props
+}) {
+  const variants = {
+    primary:
+      "bg-[#0F766E] text-white hover:bg-[#0D5D57] border border-transparent shadow-xs",
+    secondary:
+      "bg-[#FFFFFF] text-[#1C1917] hover:bg-[#F5F5F4] border border-[#E7E5E4]",
+    ghost:
+      "bg-transparent text-[#1C1917] hover:bg-[#F5F5F4] border border-transparent",
+    danger:
+      "bg-[#FEE2E2] text-[#B91C1C] hover:bg-[#FECACA] border border-[#FECACA]",
+    dangerSolid:
+      "bg-[#B91C1C] text-white hover:bg-[#991B1B] border border-transparent",
+  };
+
+  const sizes = {
+    sm: "min-h-[44px] px-3 text-[13px]",
+    md: "min-h-[44px] px-4 text-[15px]",
+    lg: "min-h-[48px] px-5 text-[15px]",
+  };
+
+  return (
+    <button
+      type={type}
+      disabled={disabled}
+      className={`inline-flex items-center justify-center gap-2 rounded-[10px] font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant] || variants.primary} ${sizes[size] || sizes.md} ${className}`}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
