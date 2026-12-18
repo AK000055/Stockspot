@@ -1,0 +1,55 @@
+import mongoose from "mongoose";
+import User from "../models/User.js";
+import { verifyToken } from "../services/authService.js";
+
+function sendUnauthorized(res) {
+  return res.status(401).json({
+    error: {
+      code: "UNAUTHORIZED",
+      message: "Authentication required",
+    },
+  });
+}
+
+export async function requireAuth(req, res, next) {
+  const authHeader = req.get("authorization");
+  if (!authHeader || typeof authHeader !== "string") {
+    return sendUnauthorized(res);
+  }
+
+  const parts = authHeader.trim().split(/\s+/);
+  if (parts.length !== 2 || parts[0] !== "Bearer" || !parts[1]) {
+    return sendUnauthorized(res);
+  }
+
+  let payload;
+  try {
+    payload = verifyToken(parts[1]);
+  } catch {
+    return sendUnauthorized(res);
+  }
+
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    typeof payload.sub !== "string" ||
+    !mongoose.Types.ObjectId.isValid(payload.sub)
+  ) {
+    return sendUnauthorized(res);
+  }
+
+  try {
+    const user = await User.findById(payload.sub);
+    if (!user) {
+      return sendUnauthorized(res);
+    }
+
+    req.user = {
+      id: user.id,
+      role: user.role,
+    };
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}

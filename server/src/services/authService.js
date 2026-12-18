@@ -1,0 +1,64 @@
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+
+const DEFAULT_BCRYPT_ROUNDS = 12;
+const MIN_BCRYPT_ROUNDS = 10;
+const DEFAULT_JWT_EXPIRES_IN = "24h";
+
+export function getBcryptRounds() {
+  const raw = process.env.BCRYPT_ROUNDS;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_BCRYPT_ROUNDS;
+  }
+  const rounds = Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isInteger(rounds) || rounds < MIN_BCRYPT_ROUNDS || rounds > 31) {
+    throw new Error(`Invalid BCRYPT_ROUNDS: must be an integer between ${MIN_BCRYPT_ROUNDS} and 31`);
+  }
+  return rounds;
+}
+
+function getJwtSecret() {
+  const secret = typeof process.env.JWT_SECRET === "string" ? process.env.JWT_SECRET.trim() : "";
+  if (!secret) {
+    throw new Error("Missing JWT_SECRET");
+  }
+  if (process.env.NODE_ENV !== "test" && secret.length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters");
+  }
+  return secret;
+}
+
+function getJwtExpiresIn() {
+  const raw = process.env.JWT_EXPIRES_IN;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return raw.trim();
+  }
+  return DEFAULT_JWT_EXPIRES_IN;
+}
+
+export async function hashPassword(plain) {
+  return bcrypt.hash(plain, getBcryptRounds());
+}
+
+export async function verifyPassword(plain, hash) {
+  return bcrypt.compare(plain, hash);
+}
+
+export function signToken(user, { expiresIn } = {}) {
+  const subject = String(user._id ?? user.id);
+  const payload = {
+    sub: subject,
+    role: user.role,
+  };
+
+  return jwt.sign(payload, getJwtSecret(), {
+    algorithm: "HS256",
+    expiresIn: expiresIn ?? getJwtExpiresIn(),
+  });
+}
+
+export function verifyToken(token) {
+  return jwt.verify(token, getJwtSecret(), {
+    algorithms: ["HS256"],
+  });
+}
