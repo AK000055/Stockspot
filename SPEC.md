@@ -297,6 +297,19 @@ In Express, static path segments must be registered **before** parameterized `:i
 
 **Route table note (`GET` and `cancel` reservation):** When both an `Authorization` JWT and `X-Reservation-Token` are sent, the JWT is evaluated first; a valid owner JWT grants access and ignores the token. If the JWT is absent or invalid, `X-Reservation-Token` is evaluated, and if both fail, the last-evaluated credential's error is returned (token error takes precedence when a token was supplied).
 
+### 6.1 Frontend pages
+
+| Route | Access | Data shown | Actions | API routes called |
+| --- | --- | --- | --- | --- |
+| `/` (`SearchPage`) | Public | Search bar, filter chips, sort, product cards (INR price, `StockBadge`, store summary), pagination | Search, filter, sort, paginate, clear filters, reserve hold | `GET /api/products/search`, `POST /api/reservations` |
+| `/holds/:reservationId` (`ReservationConfirmationPage`) | Public (uses stored `X-Reservation-Token`) | One-time access code with copy & warning, live `mm:ss` countdown, `productSnapshot`, pickup store details, missing-token message | Copy token, cancel hold (with confirmation) | `GET /api/reservations/:reservationId`, `GET /api/stores/:storeId`, `PATCH /api/reservations/:reservationId/cancel` |
+| `/login` (`LoginPage`) | Public | Email and password form, inline & form alerts | Submit credentials, redirect to intended path or `/dashboard` | `POST /api/auth/login` |
+| `/signup` (`SignupPage`) | Public | Name, email, password form with UTF-8 byte validation | Create store admin account, redirect to `/dashboard` | `POST /api/auth/signup` |
+| `/dashboard` (`DashboardPage`) | Admin (JWT) | Owned store cards, address/city/PIN/mall, empty state | Create store dialog, delete store dialog, navigate to inventory/reservations | `GET /api/stores`, `POST /api/stores`, `DELETE /api/stores/:storeId` |
+| `/stores/:storeId/inventory` (`InventoryPage`) | Admin (JWT) | Store header, category filter, paginated product table/cards, `StockBadge`, attributes | Create/edit product metadata dialog, adjust stock (`+`/`-`/delta), delete product dialog | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/products`, `POST /api/stores/:storeId/products`, `PATCH /api/products/:productId`, `PATCH /api/products/:productId/stock`, `DELETE /api/products/:productId` |
+| `/stores/:storeId/reservations` (`ReservationsPage`) | Admin (JWT) | Status tabs (`All`, `Active`, `Picked up`, `Expired`, `Cancelled`), paginated reservations, shopper contact & snapshot | Filter by status, confirm pickup, confirm cancel | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/reservations`, `PATCH /api/reservations/:reservationId/pickup`, `PATCH /api/reservations/:reservationId/cancel` |
+| `*` (`NotFoundPage`) | Public | Friendly 404 message | Navigate back to `/` | None |
+
 ### Key response contents
 
 - **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` never included).
@@ -494,6 +507,14 @@ Automated integration and concurrency tests run against a MongoDB replica-set te
 | `TC-20` | Store delete rules | Store has 1 product (`stock: 0`, no active holds) and 1 historical `picked_up` reservation. Admin calls `DELETE /api/stores/:id`. Then admin deletes that product and calls `DELETE /api/stores/:id` again. | First delete returns `409 Conflict`. Second delete returns `200 OK`, deletes store, and keeps the historical `Reservation` document in DB. |
 | `TC-21` | Validation & unknown fields | Submit unknown field (`extra: true`) in signup, store, product, or reservation bodies; invalid `pinCode`; negative `price`; `quantity: 11`; `minPrice > maxPrice`; invalid ObjectId; `stock` inside `PATCH /api/products/:id`. | Every case returns `400 Bad Request` with `error.code: "VALIDATION_ERROR"`. |
 | `TC-22` | Duplicate SKU | Admin creates two products in Store A with the same non-null `sku` (`"SKU-100"`), then creates a product in Store B with the same `sku` (`"SKU-100"`). | Second create in Store A returns `409 Conflict`; create in Store B succeeds (`201 Created`). |
+| `TC-23` | Shopper search UI (`/`) | Search, filter chips (city, PIN, mall, category, brand, price, attributes), sort, pagination, and Reserve sheet with quantity stepper and inline validation. | Only allowlisted non-empty params are sent; `409` displays remaining stock and refreshes results; `201` stores token in `sessionStorage` and navigates to `/holds/:reservationId`. |
+| `TC-24` | Hold confirmation UI (`/holds/:reservationId`) | Displays one-time token with copy button, live `mm:ss` countdown, `productSnapshot`, pickup store details, and cancel confirmation dialog. | Sends `X-Reservation-Token` header; removes token on cancel or expired `GET`; missing token renders loss notice without recovery link. |
+| `TC-25` | Admin auth UI (`/login`, `/signup`) | Form validation (`name` 2–80, email, password 8–72 UTF-8 bytes via `TextEncoder`), error display (`409`, `429` wait time), and protected route redirect. | Invalid local input blocks submit with accessible errors; protected routes redirect to `/login` preserving intended path; valid auth redirects back. |
+| `TC-26` | Admin dashboard UI (`/dashboard`) | Lists owned stores, opens create-store dialog, links to inventory/reservations, and attempts store deletion. | Create adds store card; deleting non-empty store surfaces server `409` message; deleting empty store removes card with toast. |
+| `TC-27` | Store inventory UI (`/stores/:storeId/inventory`) | Category filter, pagination, product create/edit dialog with attribute rows, stock `+`/`-`/delta adjustment, and delete confirmation. | Edit omits `stock` from payload; stock delta updates displayed count via server response and shows `409` on underflow/overflow; delete shows `409` when active holds exist. |
+| `TC-28` | Store reservations UI (`/stores/:storeId/reservations`) | Status tabs (`All`, `Active`, `Picked up`, `Expired`, `Cancelled`), pagination, and confirmation dialogs for pickup and cancel. | `All` omits `status` query param; pickup and cancel confirm dialogs mutate active holds only; terminal holds render no action buttons. |
+| `TC-29` | Token & auth lifecycle | Admin receives `401` on an API call; shopper opens `/holds/:id` after cancel or expiry. | `401` clears `stockspot.auth` in `localStorage` and redirects to `/login`; reservation token is kept in `sessionStorage`, never placed in URL, and removed when cancelled or expired. |
+| `TC-30` | Strict serialization & 404 page | Serialize search queries with unknown/empty keys; navigate to an unknown route `/unknown-page`. | Unknown and empty query keys are dropped before fetch; `/unknown-page` renders friendly 404 view with link to `/`. |
 
 ---
 
@@ -587,6 +608,9 @@ stockspot/
 - **[ASSUMPTION] Unknown query parameters**: Unknown query parameters on search and list endpoints return `400 VALIDATION_ERROR`.
 - **[ASSUMPTION] Store-first search resolution**: Search resolves matching store IDs first when store location filters are provided, then queries products by `storeId`.
 - **[ASSUMPTION] Empty body on reservation cancel and pickup**: `PATCH /api/reservations/:reservationId/cancel` and `PATCH /api/reservations/:reservationId/pickup` accept no request body; sending any body field (including `shopperPhone`) or any raw non-empty body without `Content-Type` returns `400 VALIDATION_ERROR`. `Content-Length: 0` without `Content-Type` and a 0-byte empty body (`""`) sent with `Content-Type: application/json` both pass through to the handler (`200 OK` on an active reservation), whereas `Transfer-Encoding: chunked` requests without `Content-Type` are rejected with `400 VALIDATION_ERROR` even when empty, and whitespace-only bodies sent with `Content-Type: application/json` fail JSON parsing with `400 VALIDATION_ERROR` (`Malformed JSON`).
+- **[ASSUMPTION] Browser token storage for reservations**: The shopper's one-time `reservationToken` is kept in `sessionStorage` (`stockspot.hold.<reservationId>`) for the active tab across refreshes and is deleted upon cancellation or expiry.
+- **[ASSUMPTION] Browser JWT storage for admins**: Admin JWTs and user summaries are stored in `localStorage` (`stockspot.auth`), accepting the standard browser XSS tradeoff, mitigated by strict React text rendering with zero inline HTML rendering.
+- **[ASSUMPTION] Frontend request allowlisting**: The client builds every query string, request body, and custom header from explicit allowlists and omits empty fields so unknown parameters never trigger `400` rejections.
 - **Open question**: Should v2 add a short human-friendly pickup code (for example, `SP-4821`) alongside `reservationId` for store admins to search at the counter, while still keeping `reservationToken` for shopper authorization?
 
 ---
