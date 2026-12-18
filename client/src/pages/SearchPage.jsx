@@ -333,7 +333,7 @@ export default function SearchPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:flex lg:items-center">
-              <div className="sm:w-44">
+              <div className="sm:w-52">
                 <label htmlFor="search-sort" className="sr-only">
                   Sort order
                 </label>

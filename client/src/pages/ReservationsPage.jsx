@@ -171,7 +171,7 @@ export default function ReservationsPage() {
       {!loading && !loadError && data.items.length === 0 ? (
         <EmptyState
           icon={ClipboardList}
-          title={`No ${currentTabMeta.label.toLowerCase()} holds`}
+          title={statusTab ? `No ${currentTabMeta.label.toLowerCase()} holds` : "No reservations yet"}
           description={currentTabMeta.emptyText}
           actionLabel={statusTab ? "Show all reservations" : undefined}
           onAction={
