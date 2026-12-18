@@ -1,3 +1,4 @@
+import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -535,5 +536,157 @@ describe("Reservations, atomic stock, and token auth", () => {
       .send({ note: "picked up" });
     expect(badPickupBody.status).toBe(400);
     expect(badPickupBody.body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("Check 2 (Pickup 403 vs 404): returns 403 when non-owner admin calls pickup (reservation stays active) and 404 for missing ObjectId", async () => {
+    const adminA = await signupAdmin("Admin A", "pickup-a@example.com");
+    const adminB = await signupAdmin("Admin B", "pickup-b@example.com");
+    const { product } = await createStoreAndProduct(adminA.token, 3);
+
+    const hold = (
+      await request(app)
+        .post("/api/reservations")
+        .send(reservationPayload(product.id, { quantity: 1 }))
+    ).body;
+
+    const forbiddenRes = await request(app)
+      .patch(`/api/reservations/${hold.id}/pickup`)
+      .set("Authorization", `Bearer ${adminB.token}`);
+    expect(forbiddenRes.status).toBe(403);
+    expect(forbiddenRes.body.error.code).toBe("FORBIDDEN");
+    expect((await Reservation.findById(hold.id)).status).toBe("active");
+
+    const missingId = new mongoose.Types.ObjectId().toString();
+    const notFoundRes = await request(app)
+      .patch(`/api/reservations/${missingId}/pickup`)
+      .set("Authorization", `Bearer ${adminA.token}`);
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.body.error.code).toBe("NOT_FOUND");
+  });
+
+  it("Check 4 (Empty body): allows no body/no Content-Type on cancel and pickup, and rejects JSON or raw body even without Content-Type", async () => {
+    const owner = await signupAdmin("Owner", "empty-body@example.com");
+    const { product } = await createStoreAndProduct(owner.token, 5);
+
+    const sendRawPatchNoContentType = (serverUrl, pathStr, rawBody) =>
+      new Promise((resolve, reject) => {
+        const url = new URL(pathStr, serverUrl);
+        const req = http.request(
+          url,
+          {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${owner.token}`,
+              ...(rawBody !== undefined ? { "Content-Length": Buffer.byteLength(rawBody) } : {}),
+            },
+          },
+          (res) => {
+            let chunks = "";
+            res.on("data", (d) => {
+              chunks += d;
+            });
+            res.on("end", () => {
+              resolve({ status: res.statusCode, body: chunks ? JSON.parse(chunks) : null });
+            });
+          }
+        );
+        req.on("error", reject);
+        if (rawBody !== undefined) {
+          req.write(rawBody);
+        }
+        req.end();
+      });
+
+    const srv = await new Promise((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+
+    try {
+      // Cancel with no body & no Content-Type -> 200
+      const hCancelOk = (
+        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+      ).body;
+      const rawNoBodyCancel = await new Promise((resolve, reject) => {
+        const req = http.request(
+          new URL(`/api/reservations/${hCancelOk.id}/cancel`, baseUrl),
+          {
+            method: "PATCH",
+            headers: { "X-Reservation-Token": hCancelOk.reservationToken },
+          },
+          (res) => {
+            let chunks = "";
+            res.on("data", (d) => {
+              chunks += d;
+            });
+            res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(chunks) }));
+          }
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(rawNoBodyCancel.status).toBe(200);
+      expect(rawNoBodyCancel.body.status).toBe("cancelled");
+
+      // Cancel with JSON body {"shopperPhone":"9876543210"} + Content-Type: application/json -> 400
+      const hCancelBadJson = (
+        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+      ).body;
+      const badJsonCancel = await request(app)
+        .patch(`/api/reservations/${hCancelBadJson.id}/cancel`)
+        .set("X-Reservation-Token", hCancelBadJson.reservationToken)
+        .set("Content-Type", "application/json")
+        .send({ shopperPhone: "9876543210" });
+      expect(badJsonCancel.status).toBe(400);
+      expect(badJsonCancel.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hCancelBadJson.id)).status).toBe("active");
+
+      // Cancel with body and NO Content-Type header -> 400
+      const rawBodyNoCtCancel = await sendRawPatchNoContentType(
+        baseUrl,
+        `/api/reservations/${hCancelBadJson.id}/cancel`,
+        '{"shopperPhone":"9876543210"}'
+      );
+      expect(rawBodyNoCtCancel.status).toBe(400);
+      expect(rawBodyNoCtCancel.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hCancelBadJson.id)).status).toBe("active");
+
+      // Pickup with no body & no Content-Type -> 200
+      const hPickupOk = (
+        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+      ).body;
+      const noBodyPickup = await sendRawPatchNoContentType(
+        baseUrl,
+        `/api/reservations/${hPickupOk.id}/pickup`,
+        undefined
+      );
+      expect(noBodyPickup.status).toBe(200);
+      expect(noBodyPickup.body.status).toBe("picked_up");
+
+      // Pickup with JSON body {"shopperPhone":"9876543210"} + Content-Type: application/json -> 400
+      const hPickupBad = (
+        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+      ).body;
+      const badJsonPickup = await request(app)
+        .patch(`/api/reservations/${hPickupBad.id}/pickup`)
+        .set("Authorization", `Bearer ${owner.token}`)
+        .set("Content-Type", "application/json")
+        .send({ shopperPhone: "9876543210" });
+      expect(badJsonPickup.status).toBe(400);
+      expect(badJsonPickup.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hPickupBad.id)).status).toBe("active");
+
+      // Pickup with body and NO Content-Type header -> 400
+      const rawBodyNoCtPickup = await sendRawPatchNoContentType(
+        baseUrl,
+        `/api/reservations/${hPickupBad.id}/pickup`,
+        '{"shopperPhone":"9876543210"}'
+      );
+      expect(rawBodyNoCtPickup.status).toBe(400);
+      expect(rawBodyNoCtPickup.body.error.code).toBe("VALIDATION_ERROR");
+      expect((await Reservation.findById(hPickupBad.id)).status).toBe("active");
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
   });
 });

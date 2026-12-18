@@ -289,7 +289,15 @@ export function validateQuery(schema) {
 
 export function validateEmptyBody(req, res, next) {
   const body = req.body;
+  const contentLength = Number(req.get("content-length") || 0);
+  const hasTransferEncoding = Boolean(req.get("transfer-encoding"));
+
   if (body === undefined) {
+    if (hasTransferEncoding || contentLength > 0) {
+      return sendValidationError(res, [
+        { field: "body", message: "Request body is not allowed on this endpoint" },
+      ]);
+    }
     return next();
   }
   if (body === null || typeof body !== "object" || Array.isArray(body)) {

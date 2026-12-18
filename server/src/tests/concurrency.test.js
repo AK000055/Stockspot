@@ -119,6 +119,8 @@ describe("Concurrency invariants", () => {
 
   it("Product DELETE and POST /api/reservations racing never leave an active reservation referencing a deleted product", async () => {
     const owner = await signupAdmin("del-vs-res@example.com");
+    let deleteWonCount = 0;
+    let reservationWonCount = 0;
 
     for (let i = 0; i < 5; i++) {
       const { product } = await createStoreAndProduct(owner.token, 2);
@@ -135,23 +137,37 @@ describe("Concurrency invariants", () => {
         }),
       ]);
 
-      const dbProduct = await Product.findById(product.id);
-      const activeCount = await Reservation.countDocuments({
-        productId: product.id,
-        status: "active",
-      });
+      const dbProduct = await Product.findById(product.id).lean();
+      const reservations = await Reservation.find({ productId: product.id }).lean();
+
+      // Invariant: no active reservation may point at a deleted product
+      for (const r of reservations) {
+        if (r.status === "active") {
+          const resolvedProd = await Product.findById(r.productId).lean();
+          expect(resolvedProd).not.toBeNull();
+        }
+      }
 
       if (delRes.status === 200) {
+        deleteWonCount += 1;
         expect([404, 409]).toContain(reserveRes.status);
         expect(dbProduct).toBeNull();
-        expect(activeCount).toBe(0);
+        expect(reservations.every((r) => r.status !== "active")).toBe(true);
       } else {
+        reservationWonCount += 1;
         expect(delRes.status).toBe(409);
         expect(reserveRes.status).toBe(201);
         expect(dbProduct).not.toBeNull();
-        expect(activeCount).toBe(1);
+        const created = reservations.find((r) => String(r._id) === reserveRes.body.id);
+        expect(created).toBeDefined();
+        expect(created.status).toBe("active");
       }
     }
+
+    expect(deleteWonCount + reservationWonCount).toBe(5);
+    console.log(
+      `RACE_OUTCOMES_5_RUNS: deleteWon=${deleteWonCount}, reservationWon=${reservationWonCount}`
+    );
   });
 
   it("Expire and cancel running concurrently on the same reservation restore stock exactly once", async () => {
