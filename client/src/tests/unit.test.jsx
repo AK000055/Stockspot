@@ -122,6 +122,36 @@ describe("query serialization allowlists", () => {
     expect(storeProdParams.get("category")).toBe("watches");
     expect(storeProdParams.has("unknown")).toBe(false);
   });
+
+  it("drops null/undefined values, encodes object-form attr keys/values, and keeps 10 deduplicated keys", () => {
+    const objectAttrs = {};
+    for (let i = 0; i < 12; i += 1) {
+      objectAttrs[`Spec_${i}`] = i === 0 ? "steel & resin" : `val ${i}`;
+    }
+
+    const params = serializeSearchParams({
+      q: null,
+      city: undefined,
+      mallName: "   ",
+      minPrice: undefined,
+      maxPrice: null,
+      attributes: objectAttrs,
+      extraUnknown: "drop_me",
+    });
+
+    expect(params.has("q")).toBe(false);
+    expect(params.has("city")).toBe(false);
+    expect(params.has("mallName")).toBe(false);
+    expect(params.has("minPrice")).toBe(false);
+    expect(params.has("maxPrice")).toBe(false);
+    expect(params.has("extraUnknown")).toBe(false);
+
+    const attrKeys = Array.from(params.keys()).filter((k) => k.startsWith("attr."));
+    expect(attrKeys).toHaveLength(10);
+    expect(params.get("attr.spec_0")).toBe("steel & resin");
+    expect(params.toString()).toContain("attr.spec_0=steel+%26+resin");
+    expect(params.toString()).toContain("attr.spec_1=val+1");
+  });
 });
 
 describe("formatters, UTF-8 byte lengths, and countdown clamping", () => {
