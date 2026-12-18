@@ -1,6 +1,7 @@
 // Shopper reservation confirmation page showing one-time token, live countdown, store pickup info, and cancel dialog.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import { Check, Clock, Copy, MapPin, Phone, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { cancelReservation, getPublicStore, getReservation } from "../api/endpoints.js";
@@ -20,6 +21,7 @@ import StatusBadge from "../components/StatusBadge.jsx";
 export default function ReservationConfirmationPage() {
   const { reservationId } = useParams();
   const { isAuthenticated } = useAuth();
+  const shouldReduceMotion = useReducedMotion();
 
   const [holdToken, setHoldTokenState] = useState(() => getHoldToken(reservationId));
   const [reservation, setReservation] = useState(null);
@@ -283,14 +285,22 @@ export default function ReservationConfirmationPage() {
                 />
                 <span className="text-[14px] font-medium text-[#57534E]">Time remaining</span>
               </div>
-              <span
+              <motion.span
                 data-urgent={isUrgent ? "true" : "false"}
+                animate={
+                  isUrgent && !shouldReduceMotion ? { opacity: [1, 0.55, 1] } : { opacity: 1 }
+                }
+                transition={
+                  isUrgent && !shouldReduceMotion
+                    ? { duration: 1.6, repeat: Infinity, ease: "easeInOut" }
+                    : undefined
+                }
                 className={`text-[24px] font-bold tabular-nums ${
                   isUrgent ? "text-[#B45309]" : "text-[#1C1917]"
                 }`}
               >
                 {countdownText}
-              </span>
+              </motion.span>
             </div>
           ) : null}
         </Card>

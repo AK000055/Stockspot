@@ -1,6 +1,7 @@
-// Shopper product search page with allowlisted filters, pagination, and Reserve bottom sheet.
+// Shopper product search page with allowlisted filters, staggered result grid, and Reserve sheet.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import { MapPin, PackageSearch, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { createReservation, getPublicProduct, searchProducts } from "../api/endpoints.js";
@@ -60,6 +61,7 @@ function validateSearchDraft(draft) {
 
 export default function SearchPage() {
   const navigate = useNavigate();
+  const shouldReduceMotion = useReducedMotion();
 
   const [draft, setDraft] = useState(INITIAL_FILTERS);
   const [applied, setApplied] = useState(INITIAL_FILTERS);
@@ -590,61 +592,74 @@ export default function SearchPage() {
       {!loading && !loadError && results.items.length > 0 ? (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {results.items.map((item) => {
+            {results.items.map((item, index) => {
               const attrPairs = Object.entries(item.attributes || {});
+              const shouldAnimateCard = !shouldReduceMotion && index < 8;
               return (
-                <Card key={item.id} interactive className="flex flex-col justify-between gap-4">
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E]">
-                          {item.brand} · {item.category}
-                        </p>
-                        <h2 className="mt-0.5 text-[17px] font-semibold leading-snug text-[#1C1917]">
-                          {item.name}
-                        </h2>
+                <motion.div
+                  key={item.id}
+                  initial={shouldAnimateCard ? { opacity: 0, y: 8 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    shouldAnimateCard
+                      ? { duration: 0.2, ease: "easeOut", delay: index * 0.04 }
+                      : { duration: 0 }
+                  }
+                  className="flex"
+                >
+                  <Card interactive className="flex w-full flex-col justify-between gap-4">
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E]">
+                            {item.brand} · {item.category}
+                          </p>
+                          <h2 className="mt-0.5 text-[17px] font-semibold leading-snug text-[#1C1917]">
+                            {item.name}
+                          </h2>
+                        </div>
+                        <StockBadge stock={item.stock} className="shrink-0" />
                       </div>
-                      <StockBadge stock={item.stock} className="shrink-0" />
+
+                      {attrPairs.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {attrPairs.map(([key, val]) => (
+                            <Badge key={key}>
+                              {key}: {val}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
 
-                    {attrPairs.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {attrPairs.map(([key, val]) => (
-                          <Badge key={key}>
-                            {key}: {val}
-                          </Badge>
-                        ))}
+                    <div className="space-y-3 border-t border-[#E7E5E4] pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <PriceText value={item.price} className="text-[20px]" />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={Number(item.stock) <= 0}
+                          onClick={() => openReserveSheet(item)}
+                        >
+                          {Number(item.stock) > 0 ? "Reserve" : "Out of stock"}
+                        </Button>
                       </div>
-                    ) : null}
-                  </div>
 
-                  <div className="space-y-3 border-t border-[#E7E5E4] pt-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <PriceText value={item.price} className="text-[20px]" />
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={Number(item.stock) <= 0}
-                        onClick={() => openReserveSheet(item)}
-                      >
-                        {Number(item.stock) > 0 ? "Reserve" : "Out of stock"}
-                      </Button>
+                      {item.store ? (
+                        <div className="flex items-start gap-2 text-[13px] text-[#57534E]">
+                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                          <span>
+                            <strong className="font-medium text-[#1C1917]">{item.store.name}</strong>
+                            {" · "}
+                            {item.store.mallName
+                              ? `${item.store.mallName}, ${item.store.city}`
+                              : `${item.store.city} (${item.store.pinCode})`}
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
-
-                    {item.store ? (
-                      <div className="flex items-start gap-2 text-[13px] text-[#57534E]">
-                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                        <span>
-                          <strong className="font-medium text-[#1C1917]">{item.store.name}</strong>
-                          {" · "}
-                          {item.store.mallName
-                            ? `${item.store.mallName}, ${item.store.city}`
-                            : `${item.store.city} (${item.store.pinCode})`}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                </Card>
+                  </Card>
+                </motion.div>
               );
             })}
           </div>

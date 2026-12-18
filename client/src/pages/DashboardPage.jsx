@@ -1,6 +1,7 @@
-// Store admin dashboard listing owned stores with create store and guarded delete dialogs.
+// Store admin dashboard listing owned stores with create store, staggered cards, and guarded delete dialogs.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import { ClipboardList, MapPin, Package, Phone, Plus, Store, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { createStore, deleteStore, listMyStores, listStoreProducts } from "../api/endpoints.js";
@@ -24,6 +25,7 @@ const EMPTY_STORE_FORM = {
 };
 
 export default function DashboardPage() {
+  const shouldReduceMotion = useReducedMotion();
   const [stores, setStores] = useState([]);
   const [productCounts, setProductCounts] = useState({});
   const [loading, setLoading] = useState(true);
@@ -191,80 +193,93 @@ export default function DashboardPage() {
 
       {!loading && !loadError && stores.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {stores.map((store) => {
+          {stores.map((store, index) => {
             const count = productCounts[store.id];
             const hasProducts = typeof count === "number" && count > 0;
             const normalizedCity = String(store.city || "").toLowerCase();
+            const shouldAnimateCard = !shouldReduceMotion && index < 8;
 
             return (
-              <Card key={store.id} interactive className="flex flex-col justify-between gap-4">
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <h2 className="text-[19px] font-semibold text-[#1C1917]">{store.name}</h2>
-                    {typeof count === "number" ? (
-                      <span className="shrink-0 rounded-[999px] border border-[#E7E5E4] bg-[#F5F5F4] px-2.5 py-0.5 text-[12px] font-medium text-[#57534E]">
-                        {count} {count === 1 ? "product" : "products"}
-                      </span>
-                    ) : null}
+              <motion.div
+                key={store.id}
+                initial={shouldAnimateCard ? { opacity: 0, y: 8 } : false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  shouldAnimateCard
+                    ? { duration: 0.2, ease: "easeOut", delay: index * 0.04 }
+                    : { duration: 0 }
+                }
+                className="flex"
+              >
+                <Card interactive className="flex w-full flex-col justify-between gap-4">
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h2 className="text-[19px] font-semibold text-[#1C1917]">{store.name}</h2>
+                      {typeof count === "number" ? (
+                        <span className="shrink-0 rounded-[999px] border border-[#E7E5E4] bg-[#F5F5F4] px-2.5 py-0.5 text-[12px] font-medium text-[#57534E]">
+                          {count} {count === 1 ? "product" : "products"}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="space-y-1.5 text-[14px] text-[#57534E]">
+                      <p className="flex items-start gap-2">
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                        <span>
+                          {store.address}
+                          {store.mallName ? `, ${store.mallName}` : ""} · {normalizedCity} (
+                          {store.pinCode})
+                        </span>
+                      </p>
+                      <p className="flex items-center gap-2">
+                        <Phone className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                        <span>{store.phone}</span>
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5 text-[14px] text-[#57534E]">
-                    <p className="flex items-start gap-2">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                      <span>
-                        {store.address}
-                        {store.mallName ? `, ${store.mallName}` : ""} · {normalizedCity} (
-                        {store.pinCode})
-                      </span>
-                    </p>
-                    <p className="flex items-center gap-2">
-                      <Phone className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                      <span>{store.phone}</span>
-                    </p>
-                  </div>
-                </div>
+                  <div className="space-y-2 border-t border-[#E7E5E4] pt-3">
+                    <div className="flex flex-wrap gap-2">
+                      <Link
+                        to={`/stores/${store.id}/inventory`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[#0F766E] px-3 text-[14px] font-medium text-white hover:bg-[#0D5D57]"
+                      >
+                        <Package className="h-4 w-4" aria-hidden="true" />
+                        <span>Inventory</span>
+                      </Link>
+                      <Link
+                        to={`/stores/${store.id}/reservations`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-3 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]"
+                      >
+                        <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                        <span>Reservations</span>
+                      </Link>
+                    </div>
 
-                <div className="space-y-2 border-t border-[#E7E5E4] pt-3">
-                  <div className="flex flex-wrap gap-2">
-                    <Link
-                      to={`/stores/${store.id}/inventory`}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[#0F766E] px-3 text-[14px] font-medium text-white hover:bg-[#0D5D57]"
-                    >
-                      <Package className="h-4 w-4" aria-hidden="true" />
-                      <span>Inventory</span>
-                    </Link>
-                    <Link
-                      to={`/stores/${store.id}/reservations`}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-3 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]"
-                    >
-                      <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                      <span>Reservations</span>
-                    </Link>
+                    <div className="flex items-center justify-between gap-2">
+                      {hasProducts ? (
+                        <span className="text-[12px] text-[#57534E]">
+                          Remove all products to delete
+                        </span>
+                      ) : (
+                        <span className="text-[12px] text-[#57534E]">Ready to delete</span>
+                      )}
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={hasProducts}
+                        onClick={() => {
+                          setDeleteError("");
+                          setStoreToDelete(store);
+                        }}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Delete</span>
+                      </Button>
+                    </div>
                   </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    {hasProducts ? (
-                      <span className="text-[12px] text-[#57534E]">
-                        Remove all products to delete
-                      </span>
-                    ) : (
-                      <span className="text-[12px] text-[#57534E]">Ready to delete</span>
-                    )}
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      disabled={hasProducts}
-                      onClick={() => {
-                        setDeleteError("");
-                        setStoreToDelete(store);
-                      }}
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      <span>Delete</span>
-                    </Button>
-                  </div>
-                </div>
-              </Card>
+                </Card>
+              </motion.div>
             );
           })}
         </div>

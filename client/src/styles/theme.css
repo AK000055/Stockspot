@@ -93,19 +93,6 @@
   box-shadow: var(--shadow-card);
 }
 
-.stockspot-card-hover {
-  transition: transform 180ms ease-out, box-shadow 180ms ease-out;
-}
-
-.stockspot-card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-card-hover);
-}
-
-.stockspot-card-hover:active {
-  transform: scale(0.98);
-}
-
 @keyframes stockspot-shimmer {
   0% {
     background-position: 200% 0;
@@ -122,14 +109,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stockspot-card,
-  .stockspot-card-hover {
+  .stockspot-card {
     transition: none !important;
-    transform: none !important;
-  }
-
-  .stockspot-card-hover:hover,
-  .stockspot-card-hover:active {
     transform: none !important;
   }
 

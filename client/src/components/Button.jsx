@@ -1,4 +1,6 @@
-// Primary, secondary, ghost, and destructive action button with accessible tap target.
+// Primary, secondary, ghost, and destructive action button with press feedback and accessible tap target.
+import { motion, useReducedMotion } from "framer-motion";
+
 export default function Button({
   children,
   variant = "primary",
@@ -8,6 +10,8 @@ export default function Button({
   disabled = false,
   ...props
 }) {
+  const shouldReduceMotion = useReducedMotion();
+
   const variants = {
     primary:
       "bg-[#0F766E] text-white hover:bg-[#0D5D57] border border-transparent shadow-xs",
@@ -28,13 +32,15 @@ export default function Button({
   };
 
   return (
-    <button
+    <motion.button
       type={type}
       disabled={disabled}
+      whileTap={!disabled && !shouldReduceMotion ? { scale: 0.98 } : undefined}
+      transition={{ duration: 0.12 }}
       className={`inline-flex items-center justify-center gap-2 rounded-[10px] font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant] || variants.primary} ${sizes[size] || sizes.md} ${className}`}
       {...props}
     >
       {children}
-    </button>
+    </motion.button>
   );
 }
