@@ -368,7 +368,7 @@ All string inputs are trimmed before validation. **Every JSON request body rejec
 | Header | `X-Reservation-Token` | When provided, must match `/^[A-Za-z0-9_-]{32,128}$/` (length 32 to 128, URL-safe alphanumeric/`_`/`-`); malformed values return `400 VALIDATION_ERROR`. |
 | Auth | `name` | Required string, length 2 to 80. |
 | Auth | `email` | Required string, valid email format, max length 254, normalized lowercase. |
-| Auth | `password` | Required string, length 8 to 72 (72-byte bcrypt ceiling). |
+| Auth | `password` | Signup: required, 8 to 72 UTF-8 bytes. Login: required, 1 to 72 UTF-8 bytes (a short wrong password returns 401, not 400). |
 | Auth | `role` | Server-assigned as `store_admin`; any client-supplied `role` in signup or login returns `400 VALIDATION_ERROR`. |
 | Store | `name` | Required on create, length 2 to 100. |
 | Store | `city` | Required on create, length 2 to 60, normalized lowercase. |
@@ -578,6 +578,7 @@ stockspot/
 - **[ASSUMPTION] Product snapshot on reservation**: `Reservation` stores `productSnapshot` (`name`, `brand`, `price`, `attributes`) at creation time so subsequent product edits do not alter the terms of an active hold or erase history after product deletion.
 - **[ASSUMPTION] Deletion guards**: Deleting a `Product` is blocked (`409 Conflict`) while any `active` non-expired reservation exists; deleting a `Store` is blocked (`409 Conflict`) while any `Product` document exists for that store, and historical `Reservation` records are retained after store deletion.
 - **[ASSUMPTION] Reservation token transport**: `X-Reservation-Token` header is used for shopper `GET` and `cancel` requests so the one-time secret is not exposed in URL query strings or server access logs.
+- **[ASSUMPTION] Login password bounds**: On signup, passwords require at least 8 characters and at most 72 UTF-8 bytes (`400 VALIDATION_ERROR` otherwise). On login, a valid non-empty password outside 1 to 72 UTF-8 bytes (such as a short wrong password or a >72-byte input) returns `401 UNAUTHORIZED` (`Invalid email or password`) rather than `400` or `500`, avoiding policy leakage or bcrypt truncation surprises.
 - **[ASSUMPTION] Auth rate-limit thresholds and test reset**: `POST /api/auth/login` allows `10` requests per `15 minutes` per IP and `POST /api/auth/signup` allows `5` requests per `15 minutes` per IP (configurable via env). In automated tests, the rate-limit counter store is reset before each test so rate-limit tests do not affect other test cases.
 - **[ASSUMPTION] Expiry batch cap**: Both the background sweep and `GET /api/products/search` read-time expiry release are capped at `100` reservations per execution (`EXPIRY_BATCH_SIZE=100`).
 - **[ASSUMPTION] Public search keyword behavior**: `q` performs escaped case-insensitive substring matching on `Product.name` and `Product.brand` rather than MongoDB `$text` search so partial queries match predictably without stemming or stopword issues.

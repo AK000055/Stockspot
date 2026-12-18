@@ -29,7 +29,6 @@ const signupSchema = {
     required: true,
     trim: false,
     minLength: 8,
-    maxLength: 72,
     maxBytes: 72,
   },
 };
@@ -48,8 +47,6 @@ const loginSchema = {
     required: true,
     trim: false,
     minLength: 1,
-    maxLength: 72,
-    maxBytes: 72,
   },
 };
 
@@ -107,6 +104,15 @@ export function createAuthRouter({ loginLimiter, signupLimiter }) {
     async (req, res, next) => {
       try {
         const { email, password } = req.body;
+        if (Buffer.byteLength(password, "utf8") > 72) {
+          return res.status(401).json({
+            error: {
+              code: "UNAUTHORIZED",
+              message: "Invalid email or password",
+            },
+          });
+        }
+
         const user = await User.findOne({ email }).select("+passwordHash");
 
         if (!user) {

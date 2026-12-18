@@ -202,7 +202,43 @@ describe("Store admin authentication", () => {
     });
     expect(tooLong.status).toBe(400);
     expect(tooLong.body.error.code).toBe("VALIDATION_ERROR");
+    expect(tooLong.body.error.details.some((d) => d.field === "password")).toBe(true);
     assertSafeResponseBody(tooLong);
+  });
+
+  it("rejects a 25-character 4-byte emoji password (>72 UTF-8 bytes) at signup with 400 and returns 401 at login", async () => {
+    const emojiPassword = "😀".repeat(25);
+    expect([...emojiPassword]).toHaveLength(25);
+    expect(Buffer.byteLength(emojiPassword, "utf8")).toBe(100);
+
+    const signupRes = await request(app).post("/api/auth/signup").send({
+      name: "Asha Rao",
+      email: "emoji@example.com",
+      password: emojiPassword,
+    });
+    expect(signupRes.status).toBe(400);
+    expect(signupRes.body.error.code).toBe("VALIDATION_ERROR");
+    expect(signupRes.body.error.details.some((d) => d.field === "password")).toBe(true);
+    assertSafeResponseBody(signupRes);
+
+    await request(app).post("/api/auth/signup").send({
+      name: "Asha Rao",
+      email: "emoji-login@example.com",
+      password: "StrongPassword123",
+    });
+
+    const loginRes = await request(app).post("/api/auth/login").send({
+      email: "emoji-login@example.com",
+      password: emojiPassword,
+    });
+    expect(loginRes.status).toBe(401);
+    expect(loginRes.body).toEqual({
+      error: {
+        code: "UNAUTHORIZED",
+        message: "Invalid email or password",
+      },
+    });
+    assertSafeResponseBody(loginRes);
   });
 
   it("logs in an existing store admin and returns 200 with token and user", async () => {
