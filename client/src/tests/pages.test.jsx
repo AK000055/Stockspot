@@ -192,7 +192,7 @@ describe("Page render smoke tests across all StockSpot routes", () => {
     expect(screen.getByRole("link", { name: /Reservations/i })).toBeInTheDocument();
   });
 
-  it("renders InventoryPage (/stores/:storeId/inventory)", async () => {
+  it("renders InventoryPage (/stores/:storeId/inventory) and signs out cleanly to /", async () => {
     setStoredAuth({
       token: "jwt.test.token",
       user: { id: "u1", name: "Priya", email: "priya@store.com", role: "store_admin" },
@@ -201,6 +201,10 @@ describe("Page render smoke tests across all StockSpot routes", () => {
     renderAt(`/stores/${STORE_ID}/inventory`);
     expect(await screen.findAllByText("Air Runner Pro")).not.toHaveLength(0);
     expect(screen.getByRole("button", { name: /Add product/i })).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Sign out/i }));
+    expect(await screen.findByText(/Find nearby store stock right now/i)).toBeInTheDocument();
   });
 
   it("renders ReservationsPage (/stores/:storeId/reservations)", async () => {

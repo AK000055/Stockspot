@@ -1,4 +1,5 @@
 // Persistent top navigation bar displaying shopper search link and admin session controls.
+import { startTransition } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { MapPin, LogOut, Store } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -9,8 +10,10 @@ export default function Navbar() {
   const navigate = useNavigate();
 
   function handleLogout() {
-    logout();
-    navigate("/");
+    navigate("/", { replace: true });
+    startTransition(() => {
+      logout();
+    });
   }
 
   return (
