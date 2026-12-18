@@ -1,0 +1,584 @@
+# StockSpot Technical Specification
+
+StockSpot is a multi-store inventory and pickup-reservation web application. Shoppers search nearby stores for any product category in stock right now and place a 30-minute hold for pickup. Store admins manage their stores, product variants, stock counts, and pickup reservations.
+
+Fixed stack: MongoDB (replica set) with Mongoose, Express.js REST API on Node.js, React with Vite, monorepo with `client/` and `server/` folders, and JWT authentication.
+
+---
+
+## 1. Problem and target users
+
+Shoppers often need an item the same day and do not know which nearby physical store actually has the exact variant in stock. Calling stores one by one wastes time, and items can sell out before the shopper arrives. Store admins at independent or multi-location retail shops need a simple way to publish current variant counts without integrating complex point-of-sale (POS) systems.
+
+Target users:
+
+- **Shoppers**: Local buyers searching by city, PIN code, or mall name for an immediately available variant (for example, a specific shoe size or watch color) and holding it for 30 minutes while they travel to the store.
+- **Store admins**: Store owners or managers who register stores, maintain variant inventory across any product category, and fulfill or cancel pickup reservations.
+
+---
+
+## 2. Scope
+
+### In-scope
+
+- Store admin signup and login using JWT authentication with rate-limited auth endpoints.
+- Multi-store management by authenticated store admins (create, list, read, update, delete).
+- Category-agnostic product variant management where each sellable variant is one `Product` document with a flexible `attributes` map.
+- Atomic stock adjustments that never allow stock to drop below zero.
+- Public shopper product search filtered by location (city, PIN code, optional mall name), category, brand, keyword, price range, stock availability, and dynamic variant attributes.
+- Unauthenticated shopper reservation creation (30-minute hold) returning a one-time reservation token (with only its SHA-256 hash persisted), plus reservation lookup and cancellation using that token.
+- Store admin reservation listing, lookup, cancellation, and pickup completion (`picked_up`).
+- Transactional stock updates and automatic release of expired holds at read time and via a periodic background sweep without double-counting stock.
+
+### Out-of-scope
+
+- Payments, deposits, checkout flows, or invoicing.
+- POS sync, ERP webhooks, external retailer APIs, or web scraping.
+- Product images, media uploads, or CDN storage.
+- Geospatial search (latitude/longitude coordinates, radius queries, maps, or driving directions).
+- Delivery, shipping, courier dispatch, or order tracking.
+- Cargo or vehicle booking.
+- Shopper accounts, shopper login, or SMS/email/push notifications.
+- Multi-staff role hierarchies within a single store.
+
+---
+
+## 3. User roles and user stories
+
+### Store admin
+
+- **SA-1**: As a store admin, I want to sign up and log in with email and password so that I receive a JWT to manage my stores securely.
+- **SA-2**: As a store admin, I want to create, list, view, update, and delete my stores (when empty of products) with city, PIN code, optional mall name, address, and phone so shoppers can locate them.
+- **SA-3**: As a store admin, I want to create, list, update, and delete product variants in any category using flexible key-value attributes so I do not need category-specific forms.
+- **SA-4**: As a store admin, I want to adjust a product's stock up or down atomically so inventory stays accurate and never drops below zero.
+- **SA-5**: As a store admin, I want to view all reservations for my store (filtered by status) and mark active ones as picked up or cancelled so I can manage in-store handoff.
+- **SA-6**: As a store admin, I want to be blocked from editing, deleting, or viewing another admin's stores, products, or reservations so store data remains isolated.
+
+### Shopper
+
+- **SH-1**: As a shopper, I want to search in-stock products without signing in by city, PIN code, mall name, keyword, category, brand, price, and variant attributes so I can find exact items nearby.
+- **SH-2**: As a shopper, I want to view a single product's details and reserve one or more units using my name and phone number so the store holds them for 30 minutes and gives me a one-time reservation token.
+- **SH-3**: As a shopper, I want my reservation request to fail cleanly if another shopper takes the last unit right before me so stock is never oversold.
+- **SH-4**: As a shopper, I want to view or cancel my active reservation using my reservation ID and one-time reservation token so I can verify my hold or return the stock to the store immediately.
+
+---
+
+## 4. Data models
+
+All models use Mongoose schemas with automatic `createdAt` and `updatedAt` timestamps (`Date`).
+
+### User
+
+Represents an authenticated store admin account.
+
+| Field | Type | Required | Constraints | Default |
+| --- | --- | --- | --- | --- |
+| `_id` | ObjectId | Auto | MongoDB primary key | Auto-generated |
+| `name` | String | Yes | Trimmed, length 2 to 80 | None |
+| `email` | String | Yes | Trimmed, lowercase, unique, valid email format, max 254 | None |
+| `passwordHash` | String | Yes | Bcrypt hash (cost factor 12; never returned in API responses) | None |
+| `role` | String | Yes | Enum: `store_admin` | `store_admin` |
+| `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+| `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+
+**Indexes (`User`):**
+
+| Index | Options | Reason |
+| --- | --- | --- |
+| `{ email: 1 }` | `unique: true` | Enforces one account per email and speeds up login lookup. |
+
+**Illustrative `User` document (plain text field list):**
+- `_id`: 6762a1b2c3d4e5f600000001
+- `name`: Asha Rao
+- `email`: asha@kicksstore.in
+- `passwordHash`: $2b$12$...
+- `role`: store_admin
+
+---
+
+### Store
+
+Represents a physical retail store managed by one `User`.
+
+| Field | Type | Required | Constraints | Default |
+| --- | --- | --- | --- | --- |
+| `_id` | ObjectId | Auto | MongoDB primary key | Auto-generated |
+| `createdBy` | ObjectId | Yes | References `User._id` | None |
+| `name` | String | Yes | Trimmed, length 2 to 100 | None |
+| `city` | String | Yes | Trimmed, lowercase, length 2 to 60 | None |
+| `pinCode` | String | Yes | Trimmed, exact 6-digit string (`000000` to `999999`) | None |
+| `mallName` | String | No | Trimmed, length 1 to 100 when present | `null` |
+| `address` | String | Yes | Trimmed, length 5 to 200 | None |
+| `phone` | String | Yes | Trimmed, exact 10-digit numeric string | None |
+| `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+| `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+
+**Indexes (`Store`):**
+
+| Index | Options | Reason |
+| --- | --- | --- |
+| `{ createdBy: 1 }` | Standard | Lists all stores created by an admin and checks store ownership quickly. |
+| `{ city: 1, pinCode: 1 }` | Standard | Filters nearby stores by city and PIN code during product search. |
+| `{ pinCode: 1 }` | Standard | Supports PIN-code-only store filtering during product search. |
+
+**Illustrative `Store` document (plain text field list):**
+- `_id`: 6762a1b2c3d4e5f600000010
+- `createdBy`: 6762a1b2c3d4e5f600000001
+- `name`: Urban Stride Footwear
+- `city`: bengaluru
+- `pinCode`: 560001
+- `mallName`: Orion Mall
+- `address`: Shop 24, Ground Floor, Brigade Gateway
+- `phone`: 9876543210
+
+---
+
+### Product
+
+Represents one sellable variant at one `Store`. There is no category-specific schema; all variant options live in `attributes`.
+
+| Field | Type | Required | Constraints | Default |
+| --- | --- | --- | --- | --- |
+| `_id` | ObjectId | Auto | MongoDB primary key | Auto-generated |
+| `storeId` | ObjectId | Yes | References `Store._id` | None |
+| `name` | String | Yes | Trimmed, length 2 to 120 | None |
+| `brand` | String | Yes | Trimmed, length 1 to 80 | None |
+| `category` | String | Yes | Trimmed, lowercase, length 2 to 50 | None |
+| `sku` | String | No | Trimmed, length 1 to 64 when present; unique per `storeId` | `null` |
+| `price` | Number | Yes | Finite number, min `0`, no upper price ceiling | None |
+| `stock` | Number | Yes | Integer, min `0`, max `1000000` `[ASSUMPTION]` | `0` |
+| `attributes` | Map of String to String | Yes | 0 to 20 entries; keys lowercase `[a-z0-9_]` length 1 to 30; values trimmed length 1 to 60 | `{}` |
+| `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+| `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+
+**Indexes (`Product`):**
+
+| Index | Options | Reason |
+| --- | --- | --- |
+| `{ storeId: 1, category: 1 }` | Standard | Lists a store's inventory and filters by category within that store. |
+| `{ storeId: 1, sku: 1 }` | `unique: true`, `partialFilterExpression: { sku: { $type: "string" } }` | Enforces unique SKUs per store when SKU is provided while allowing multiple products with `sku: null`. |
+| `{ category: 1, stock: 1, price: 1 }` | Standard | Accelerates public searches filtered by category and in-stock status sorted by price. |
+| `{ brand: 1, stock: 1 }` | Standard | Accelerates public searches filtered by brand and in-stock status. |
+| `{ storeId: 1, stock: 1, price: 1 }` | Standard | Accelerates store-scoped product searches after city/PIN code store resolution. |
+
+**Illustrative `Product` documents across categories (plain text field lists):**
+
+- Shoe variant: `_id`: `...0101`, `storeId`: `...0010`, `name`: `Pegasus 41 Running Shoe`, `brand`: `Nike`, `category`: `shoes`, `sku`: `NK-P41-9-BLK`, `price`: `11995`, `stock`: `3`, `attributes`: `{ size: "UK 9", color: "black", gender: "unisex" }`
+- Watch variant: `_id`: `...0102`, `storeId`: `...0011`, `name`: `G-Shock GA-2100`, `brand`: `Casio`, `category`: `watches`, `sku`: `CS-GA2100-OLV`, `price`: `8995`, `stock`: `2`, `attributes`: `{ strap: "resin", color: "olive", dial_size: "45mm" }`
+- Clothing variant: `_id`: `...0103`, `storeId`: `...0012`, `name`: `Oxford Button-Down Shirt`, `brand`: `Fabindia`, `category`: `clothing`, `sku`: `null`, `price`: `2499`, `stock`: `5`, `attributes`: `{ size: "L", color: "white", fit: "regular" }`
+- Luggage variant: `_id`: `...0104`, `storeId`: `...0013`, `name`: `Octolite Spinner Cabin`, `brand`: `Samsonite`, `category`: `luggage`, `sku`: `SM-OCT-55-NVY`, `price`: `14500`, `stock`: `1`, `attributes`: `{ size: "55cm", color: "navy", shell: "hard" }`
+
+---
+
+### Reservation
+
+Represents a 30-minute stock hold placed by a shopper for pickup at a store.
+
+| Field | Type | Required | Constraints | Default |
+| --- | --- | --- | --- | --- |
+| `_id` | ObjectId | Auto | MongoDB primary key | Auto-generated |
+| `productId` | ObjectId | Yes | References `Product._id` | None |
+| `storeId` | ObjectId | Yes | References `Store._id` | None |
+| `shopperName` | String | Yes | Trimmed, length 2 to 80 | None |
+| `shopperPhone` | String | Yes | Trimmed, exact 10-digit numeric string (contact metadata only, never used for authorization) | None |
+| `quantity` | Number | Yes | Integer, min `1`, max `10` | None |
+| `status` | String | Yes | Enum: `active`, `picked_up`, `expired`, `cancelled` | `active` |
+| `tokenHash` | String | Yes | Exact 64-character lowercase hex SHA-256 hash of the one-time reservation token (never returned in API responses) | None |
+| `productSnapshot` | Object | Yes | Contains `name` (String), `brand` (String), `price` (Number), `attributes` (Map of String to String) captured at creation | None |
+| `expiresAt` | Date | Yes | Equal to `createdAt + 30 minutes` | Computed on creation |
+| `pickedUpAt` | Date | No | Timestamp when marked `picked_up` | `null` |
+| `cancelledAt` | Date | No | Timestamp when marked `cancelled` | `null` |
+| `expiredAt` | Date | No | Timestamp when marked `expired` | `null` |
+| `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+| `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
+
+**Indexes (`Reservation`):**
+
+| Index | Options | Reason |
+| --- | --- | --- |
+| `{ status: 1, expiresAt: 1 }` | Standard | Finds expired `active` reservations during background sweeps and bounded read-time releases. |
+| `{ storeId: 1, status: 1, createdAt: -1 }` | Standard | Lists a store's reservations by status in newest-first order and scopes store-level expiry checks. |
+| `{ productId: 1, status: 1 }` | Standard | Checks for active holds before product deletion and scopes product-level read-time expiry checks. |
+
+**Illustrative `Reservation` document (plain text field list):**
+- `_id`: 6762a1b2c3d4e5f600000501
+- `productId`: 6762a1b2c3d4e5f600000101
+- `storeId`: 6762a1b2c3d4e5f600000010
+- `shopperName`: Rohan Mehta
+- `shopperPhone`: 9123456789
+- `quantity`: 1
+- `status`: active
+- `tokenHash`: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+- `productSnapshot`: `{ name: "Pegasus 41 Running Shoe", brand: "Nike", price: 11995, attributes: { size: "UK 9", color: "black", gender: "unisex" } }`
+- `expiresAt`: 2026-12-18T15:30:00.000Z
+- `pickedUpAt`: null
+- `cancelledAt`: null
+- `expiredAt`: null
+
+---
+
+## 5. Business rules
+
+### Stock limits and transactions
+
+- **BR-1**: `Product.stock` represents currently available units (excluding units already held by `active` reservations) and can never be less than `0`.
+- **BR-2**: Creating a reservation runs inside a MongoDB transaction. Within the transaction, it decrements `Product.stock` using one atomic conditional update requiring `stock >= quantity` and inserts the `Reservation` document. If available stock is below `quantity`, the transaction aborts, no reservation is created, and the API returns `409 Conflict`. If inserting the `Reservation` fails, the transaction rolls back the stock decrement automatically.
+- **BR-3**: Adjusting stock via `PATCH /api/products/:productId/stock` uses a non-zero integer `delta` in one atomic conditional update. A negative `delta` only succeeds when `stock >= |delta|` and `stock + delta <= 1000000`; otherwise `stock` is unchanged and the API returns `409 Conflict` (or `400` if exceeding ceiling).
+- **BR-4**: A single reservation request can reserve between `1` and `10` units inclusive.
+
+### Reservation lifecycle, token, and expiry
+
+- **BR-5**: Every new reservation starts with `status: "active"` and `expiresAt = createdAt + 30 minutes`. On creation, the server generates a cryptographically random 32-byte one-time `reservationToken`, stores only its SHA-256 hex digest in `tokenHash`, and returns `reservationToken` once in the `201 Created` response. The plaintext token cannot be retrieved again.
+- **BR-6**: Only four reservation statuses exist: `active`, `picked_up`, `expired`, `cancelled`. `picked_up`, `expired`, and `cancelled` are terminal states and cannot transition to any other status.
+- **BR-7**: If an `active` reservation passes `expiresAt` (`expiresAt <= now`), it is ineligible for pickup or cancellation. Attempting to pick up or cancel it runs transactional expiry release (`active` to `expired` + restoring `quantity` to `Product.stock`) and returns `409 Conflict`.
+- **BR-8**: Cancelling a non-expired `active` reservation runs inside a MongoDB transaction that transitions `status` from `active` to `cancelled`, sets `cancelledAt`, and increments `Product.stock` by `reservation.quantity`.
+- **BR-9**: Marking a non-expired `active` reservation as `picked_up` transitions its status to `picked_up`, sets `pickedUpAt`, and does not change `Product.stock` (the stock was already deducted when the hold was created).
+- **BR-10**: Stock for a single reservation can be returned to `Product.stock` at most once across expiry and cancellation.
+- **BR-11**: Expiry release runs inside a MongoDB transaction when transitioning each expired `active` reservation to `expired` and incrementing `Product.stock`. Both read-time release and the background sweep share the same transactional conditional update.
+
+### Product edits, product deletion, and store deletion
+
+- **BR-12**: Editing a product (`PATCH /api/products/:productId`) updates metadata (`name`, `brand`, `category`, `sku`, `price`, `attributes`) only and rejects `stock` in the request body with `400 Bad Request`. Existing `active` reservations remain `active` and keep their original `productSnapshot` (so price or label edits do not break a shopper's active hold).
+- **BR-13**: Deleting a product (`DELETE /api/products/:productId`) runs inside a MongoDB transaction that first releases any expired reservations for that product. If any `active` reservation still exists for that product, the transaction aborts and deletion is rejected with `409 Conflict`. If none exist, the `Product` document is deleted while historical (`picked_up`, `expired`, `cancelled`) `Reservation` documents remain stored with their `productSnapshot`.
+- **BR-14**: Deleting a store (`DELETE /api/stores/:storeId`) runs inside a MongoDB transaction and is allowed **only when the store has zero `Product` documents**. If one or more products belong to the store (regardless of stock or reservations), deletion is rejected with `409 Conflict`. When the store has no products, the `Store` document is deleted and any historical `Reservation` documents referencing `storeId` are **kept**.
+
+### Cross-store and authorization rules
+
+- **BR-15**: All store admin endpoints require a valid JWT (`Authorization: Bearer <token>`) identifying an existing `User`.
+- **BR-16**: A store admin can only update or delete a `Store` where `store.createdBy === user.id`. Otherwise, return `403 Forbidden`.
+- **BR-17**: A store admin can only create, list, update, delete, or adjust stock on a `Product` whose parent `Store` has `store.createdBy === user.id`. Otherwise, return `403 Forbidden`.
+- **BR-18**: A store admin can only list reservations or mark a reservation `picked_up` for a `Store` where `store.createdBy === user.id`. Otherwise, return `403 Forbidden`.
+- **BR-19**: Reading (`GET /api/reservations/:reservationId`) or cancelling (`PATCH /api/reservations/:reservationId/cancel`) a reservation is permitted only when either: (a) the request includes header `X-Reservation-Token` whose SHA-256 hex digest matches `reservation.tokenHash` (constant-time comparison), or (b) the request includes a valid JWT for the store admin whose `store.createdBy === user.id` for `reservation.storeId`. Missing both credentials returns `401 Unauthorized`; an invalid token or non-owning admin returns `403 Forbidden`. `shopperPhone` is never used for authorization.
+
+### Replica-set requirement for transactions
+
+- **BR-20**: Multi-document MongoDB transactions (`session.withTransaction`) require MongoDB to run as a replica set. For local development and automated tests, MongoDB must run as a single-node replica set (`mongod --replSet rs0` initialized once with `rs.initiate()`, or an in-memory replica set such as `MongoMemoryReplSet` for tests). Running against a standalone `mongod` without `--replSet` is unsupported and fails fast during database startup or transaction execution.
+
+---
+
+## 6. API
+
+All routes are mounted under `/api`. Authenticated admin routes require `Authorization: Bearer <jwt>`. Shopper reservation lookup and cancellation use `X-Reservation-Token: <reservationToken>`.
+
+### Route registration order
+
+In Express, static path segments must be registered **before** parameterized `:id` segments on the same router to prevent Express from matching static words as ObjectIds:
+
+1. Global middleware: JSON body parser, security headers, auth rate limiters (on `/api/auth/signup` and `/api/auth/login`).
+2. `authRoutes`: `POST /api/auth/signup`, `POST /api/auth/login`.
+3. `storeRoutes`: `POST /api/stores`, `GET /api/stores`, `GET /api/stores/:storeId`, `PATCH /api/stores/:storeId`, `DELETE /api/stores/:storeId`, `POST /api/stores/:storeId/products`, `GET /api/stores/:storeId/products`, `GET /api/stores/:storeId/reservations`.
+4. `productRoutes`: **`GET /api/products/search` MUST be registered before `GET /api/products/:productId`**, followed by `PATCH /api/products/:productId`, `DELETE /api/products/:productId`, and `PATCH /api/products/:productId/stock`. Otherwise, `/api/products/search` would match `:productId = "search"` and fail ObjectId validation with `400`.
+5. `reservationRoutes`: `POST /api/reservations`, `GET /api/reservations/:reservationId`, `PATCH /api/reservations/:reservationId/cancel`, `PATCH /api/reservations/:reservationId/pickup`.
+6. Fallback 404 handler, followed by the global `errorHandler` middleware.
+
+### Route table
+
+| Method | Path | Auth Required | Request Body | Success Status | Error Statuses |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/api/auth/signup` | No (Rate-limited) | `name`, `email`, `password` | `201 Created` | `400`, `409`, `429` |
+| `POST` | `/api/auth/login` | No (Rate-limited) | `email`, `password` | `200 OK` | `400`, `401`, `429` |
+| `POST` | `/api/stores` | JWT (Admin) | `name`, `city`, `pinCode`, `mallName` (opt), `address`, `phone` | `201 Created` | `400`, `401` |
+| `GET` | `/api/stores` | JWT (Admin) | None | `200 OK` | `401` |
+| `GET` | `/api/stores/:storeId` | No (Public) | None | `200 OK` | `400`, `404` |
+| `PATCH` | `/api/stores/:storeId` | JWT (Owner) | Partial of `name`, `city`, `pinCode`, `mallName`, `address`, `phone` | `200 OK` | `400`, `401`, `403`, `404` |
+| `DELETE` | `/api/stores/:storeId` | JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `POST` | `/api/stores/:storeId/products` | JWT (Owner) | `name`, `brand`, `category`, `sku` (opt), `price`, `stock`, `attributes` | `201 Created` | `400`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/stores/:storeId/products` | JWT (Owner) | None (query: `category`, `page`, `limit`) | `200 OK` | `400`, `401`, `403`, `404` |
+| `GET` | `/api/products/search` | No (Public) | None (query params; see Section 7) | `200 OK` | `400` |
+| `GET` | `/api/products/:productId` | No (Public) | None | `200 OK` | `400`, `404` |
+| `PATCH` | `/api/products/:productId` | JWT (Owner) | Partial of `name`, `brand`, `category`, `sku`, `price`, `attributes` | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `DELETE` | `/api/products/:productId` | JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `PATCH` | `/api/products/:productId/stock` | JWT (Owner) | `delta` (non-zero integer) | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `POST` | `/api/reservations` | No (Public) | `productId`, `shopperName`, `shopperPhone`, `quantity` | `201 Created` | `400`, `404`, `409` |
+| `GET` | `/api/reservations/:reservationId` | `X-Reservation-Token` or JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404` |
+| `PATCH` | `/api/reservations/:reservationId/cancel` | `X-Reservation-Token` or JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `PATCH` | `/api/reservations/:reservationId/pickup` | JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/stores/:storeId/reservations` | JWT (Owner) | None (query: `status`, `page`, `limit`) | `200 OK` | `400`, `401`, `403`, `404` |
+
+### Key response contents
+
+- **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` never included).
+- **Store admin endpoints (`POST`, `GET` list, `PATCH`)**: Return store object(s) (`id`, `createdBy`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `createdAt`, `updatedAt`). `DELETE` returns `{ deleted: true, id }`.
+- **Public store endpoint (`GET /api/stores/:storeId`)**: Returns public store details (`id`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `createdAt`, `updatedAt`, omitting `createdBy`).
+- **Product endpoints**: Return product object(s) (`id`, `storeId`, `name`, `brand`, `category`, `sku`, `price`, `stock`, `attributes`, `createdAt`, `updatedAt`). `GET /api/products/:productId` also embeds `store: { id, name, city, pinCode, mallName, address, phone }` and runs read-time expiry release for `productId` first. `GET /api/stores/:storeId/products` returns paginated `{ items, page, limit, totalItems, totalPages }`. `DELETE` returns `{ deleted: true, id }`.
+- **Search products**: Returns `{ items, page, limit, totalItems, totalPages }` where each item includes product fields plus nested `store: { id, name, city, pinCode, mallName, address, phone }`.
+- **Reservation endpoints**: Return reservation object(s) including `id`, `productId`, `storeId`, `shopperName`, `shopperPhone`, `quantity`, `status`, `productSnapshot`, `expiresAt`, `pickedUpAt`, `cancelledAt`, `expiredAt`, `createdAt` (`tokenHash` is never returned). `POST /api/reservations` additionally returns `reservationToken` once in the `201` body. `GET /api/reservations/:reservationId` runs read-time expiry check on that reservation before returning. `GET /api/stores/:storeId/reservations` returns paginated `{ items, page, limit, totalItems, totalPages }`.
+
+---
+
+## 7. Search
+
+Endpoint: `GET /api/products/search`
+
+Before executing the search query, the server runs a **bounded** read-time expiry release (capped at the same batch limit of `100` expired reservations as the background sweep) so recently expired holds appear in available stock immediately without unbounded request latency.
+
+### Query parameters
+
+| Parameter | Type | Required | Default | Matching behavior |
+| --- | --- | --- | --- | --- |
+| `q` | String | No | None | Escaped case-insensitive substring match against `Product.name` or `Product.brand` (max 100 chars) |
+| `category` | String | No | None | Case-insensitive exact match against `Product.category` |
+| `brand` | String | No | None | Case-insensitive exact match against `Product.brand` |
+| `city` | String | No | None | Case-insensitive exact match against `Store.city` |
+| `pinCode` | String | No | None | Exact match against `Store.pinCode` |
+| `mallName` | String | No | None | Escaped case-insensitive substring match against `Store.mallName` (max 100 chars) |
+| `minPrice` | Number | No | None | `Product.price >= minPrice` |
+| `maxPrice` | Number | No | None | `Product.price <= maxPrice` |
+| `attr.<key>` | String | No | None | Escaped case-insensitive exact match (`^<escapedValue>$`) against `Product.attributes.<key>` (repeatable up to 10 keys, e.g., `attr.size=UK+9&attr.color=black`) |
+| `inStockOnly` | Boolean | No | `true` | When `true`, requires `Product.stock > 0`; when `false`, includes `stock >= 0` |
+| `sort` | String enum | No | `price_asc` | One of `price_asc`, `price_desc`, `stock_desc`, `newest` |
+| `page` | Integer | No | `1` | 1-based page index, min `1` |
+| `limit` | Integer | No | `20` | Page size, min `1`, max `100` |
+
+### Regex escaping and attribute key safety
+
+- All user-supplied text matched with regex (`q`, `mallName`, and every `attr.<key>` value) is escaped for all regex metacharacters (`.*+?^${}()|[]\`) before building the MongoDB query filter.
+- `q` and `mallName` are capped at `100` characters; `attr.<key>` values are capped at `60` characters.
+- Each `attr.<key>` key is normalized lowercase and must match `/^[a-z0-9_]{1,30}$/`; at most `10` `attr.*` parameters are permitted per request (`400` otherwise).
+
+### Filter combination
+
+- All provided filters combine with logical **AND**.
+- If any store-location filter (`city`, `pinCode`, `mallName`) is provided, matching `Store` IDs are resolved first; if zero stores match, search returns an empty `items` array with `totalItems: 0` and `totalPages: 0`.
+- Multiple `attr.<key>` parameters each add an **AND** condition on the corresponding key inside `Product.attributes`.
+- `minPrice` greater than `maxPrice` returns `400 Bad Request`.
+
+### Sorting and pagination
+
+| `sort` value | Primary sort | Tie-breaker |
+| --- | --- | --- |
+| `price_asc` | `Product.price` ascending | `Product._id` ascending |
+| `price_desc` | `Product.price` descending | `Product._id` ascending |
+| `stock_desc` | `Product.stock` descending | `Product._id` ascending |
+| `newest` | `Product.createdAt` descending | `Product._id` ascending |
+
+Pagination uses `skip = (page - 1) * limit` with `limit` up to `100`, and returns `items`, `page`, `limit`, `totalItems`, and `totalPages` (`Math.ceil(totalItems / limit)`). Requesting a `page` beyond `totalPages` returns `200 OK` with an empty `items` array.
+
+---
+
+## 8. Validation rules
+
+All string inputs are trimmed before validation. **Every JSON request body rejects unknown or unexpected fields with `400 Bad Request` (`VALIDATION_ERROR`).**
+
+| Scope | Field | Validation rules |
+| --- | --- | --- |
+| Path / ID | `storeId`, `productId`, `reservationId` | Must be a valid 24-character hex MongoDB ObjectId (`400` if invalid). |
+| Header | `X-Reservation-Token` | When provided, must be a non-empty string, length 32 to 128 characters. |
+| Auth | `name` | Required string, length 2 to 80. |
+| Auth | `email` | Required string, valid email format, max length 254, normalized lowercase. |
+| Auth | `password` | Required string, length 8 to 72 (72-byte bcrypt ceiling). |
+| Store | `name` | Required on create, length 2 to 100. |
+| Store | `city` | Required on create, length 2 to 60, normalized lowercase. |
+| Store | `pinCode` | Required on create, matches `/^\d{6}$/`. |
+| Store | `mallName` | Optional string or `null`; when non-null string, length 1 to 100. |
+| Store | `address` | Required on create, length 5 to 200. |
+| Store | `phone` | Required on create, matches `/^\d{10}$/`. |
+| Store update | Allowed fields only | At least one updatable field (`name`, `city`, `pinCode`, `mallName`, `address`, `phone`) must be present; unknown fields (including `createdBy`) rejected with `400`. |
+| Product | `name` | Required on create, length 2 to 120. |
+| Product | `brand` | Required on create, length 1 to 80. |
+| Product | `category` | Required on create, length 2 to 50, normalized lowercase. |
+| Product | `sku` | Optional string or `null`; when non-null string, length 1 to 64. |
+| Product | `price` | Required on create, finite number `>= 0` (no upper ceiling). |
+| Product | `stock` | Required on create (or defaults to `0`), integer, `0 <= stock <= 1000000`. Rejected with `400` if sent in `PATCH /api/products/:productId`. |
+| Product | `attributes` | Required plain object on create (may be `{}`), max 20 keys; keys normalized lowercase matching `/^[a-z0-9_]{1,30}$/`; values non-empty strings length 1 to 60. |
+| Stock adjust | `delta` | Required non-zero integer, `-1000000 <= delta <= 1000000`. |
+| Reservation | `productId` | Required valid ObjectId. |
+| Reservation | `shopperName` | Required string, length 2 to 80. |
+| Reservation | `shopperPhone` | Required string, matches `/^\d{10}$/`. |
+| Reservation | `quantity` | Required integer, `1 <= quantity <= 10`. |
+| Search & list | `q`, `mallName` | Optional strings, trimmed length 1 to 100; regex-escaped before query execution. |
+| Search & list | `category`, `brand` | Optional strings, trimmed length 1 to 80 (`category` max 50). |
+| Search & list | `pinCode` | Optional string matching `/^\d{6}$/`. |
+| Search & list | `attr.<key>` | Max 10 `attr.*` parameters; key lowercase matching `/^[a-z0-9_]{1,30}$/`; value trimmed length 1 to 60, regex-escaped. |
+| Search & list | `minPrice`, `maxPrice` | Finite numbers `>= 0`; `minPrice <= maxPrice`. |
+| Search & list | `inStockOnly` | Must parse to `"true"` or `"false"`. |
+| Search & list | `sort` | Must be one of `price_asc`, `price_desc`, `stock_desc`, `newest`. |
+| Search & list | `status` (admin reservations) | Optional; must be one of `active`, `picked_up`, `expired`, `cancelled`. |
+| Search & list | `page`, `limit` | Positive integers; `page >= 1`, `1 <= limit <= 100`. |
+
+---
+
+## 9. Error handling
+
+Every error response uses one standard JSON shape with a top-level `error` object:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `error.code` | String | Yes | Machine-readable error code (uppercase snake case). |
+| `error.message` | String | Yes | Concise human-readable summary safe to display in UI. |
+| `error.details` | Array of `{ field, message }` | No | Included on validation errors (`400`) to identify failing input fields. |
+
+### Error type to HTTP status mapping
+
+| Error type | HTTP Status | Error `code` | Example trigger |
+| --- | --- | --- | --- |
+| Validation error / unknown field / malformed JSON / invalid ObjectId | `400 Bad Request` | `VALIDATION_ERROR` | Unknown body key, invalid `pinCode`, `quantity: 0`, `limit: 101`, `minPrice > maxPrice`, invalid `:productId` |
+| Authentication failure | `401 Unauthorized` | `UNAUTHORIZED` | Missing/expired/invalid JWT, wrong login email or password, missing both JWT and `X-Reservation-Token` on reservation read/cancel |
+| Authorization / ownership failure | `403 Forbidden` | `FORBIDDEN` | Admin editing another admin's store or product; invalid `X-Reservation-Token` on reservation read/cancel |
+| Resource not found | `404 Not Found` | `NOT_FOUND` | Unknown `storeId`, `productId`, `reservationId`, or unknown API path |
+| Business state / uniqueness / stock conflict | `409 Conflict` | `CONFLICT` | Duplicate email or store SKU; `stock < quantity`; negative stock adjustment; pickup/cancel on expired or terminal reservation; deleting product with active holds; deleting store that still has products |
+| Rate limit exceeded | `429 Too Many Requests` | `RATE_LIMITED` | Too many `signup` or `login` attempts from the same IP within the rate-limit window |
+| Unhandled server error | `500 Internal Server Error` | `INTERNAL_ERROR` | Unexpected database failure or uncaught exception (never leaks stack traces in production) |
+
+---
+
+## 10. Expiry strategy
+
+Reservations hold stock for 30 minutes (`expiresAt`). Expired reservations are transitioned to `expired` and their stock is returned to `Product.stock` through two complementary paths that share one transactional release function.
+
+### Read-time release
+
+- **Public product search (`GET /api/products/search`)**: Releases expired `active` reservations (`{ status: "active", expiresAt: { $lte: now } }`) sorted by `expiresAt` ascending, **strictly bounded to a batch cap of `100` reservations** (matching the background sweep batch cap), before running the product search query.
+- **Public product detail (`GET /api/products/:productId`) & reservation creation (`POST /api/reservations`)**: Releases expired `active` reservations scoped to `productId` (up to `100` per batch) before returning stock or attempting the reservation transaction.
+- **Store admin reads & product deletion (`GET /api/stores/:storeId/products`, `GET /api/stores/:storeId/reservations`, `DELETE /api/products/:productId`)**: Releases expired `active` reservations scoped to that `storeId` or `productId` (up to `100` per batch) before listing or evaluating deletion blocks.
+- **Reservation read, pickup, and cancel (`GET /api/reservations/:reservationId`, `.../pickup`, `.../cancel`)**: If the target reservation is `active` with `expiresAt <= now`, executes transactional expiry release on that reservation first. `GET` then returns the reservation with `status: "expired"`; `pickup` and `cancel` return `409 Conflict`.
+
+### Background sweep
+
+- On server startup, an in-process timer (`setInterval`) runs every 60 seconds (configurable via environment variable) and stops cleanly on `SIGTERM`/`SIGINT`.
+- Each tick queries up to `100` reservations (`EXPIRY_BATCH_SIZE`, default `100` `[ASSUMPTION]`) matching `{ status: "active", expiresAt: { $lte: now } }` sorted by `expiresAt` ascending and passes them through the exact same shared release function.
+- This ensures stock held by abandoned reservations is recovered even when no shopper or admin triggers a read.
+
+### Preventing double stock release and partial updates
+
+1. Both read-time release and the background sweep process each candidate reservation inside a MongoDB transaction (`session.withTransaction`).
+2. Inside the transaction, the function runs `Reservation.findOneAndUpdate({ _id: reservation._id, status: "active", expiresAt: { $lte: now } }, { $set: { status: "expired", expiredAt: now } }, { session })`.
+3. Because MongoDB guarantees single-document write locking and transactional isolation, if two concurrent read requests, the background sweep, or a cancel/pickup call target the same reservation simultaneously, **at most one caller** matches `status: "active"` and updates it.
+4. Only when that `findOneAndUpdate` returns the document does the same transaction execute `Product.updateOne({ _id: reservation.productId }, { $inc: { stock: reservation.quantity } }, { session })` and commit.
+5. Every losing caller receives `null` from `findOneAndUpdate`, aborts/exits without modifying `Product.stock`, and never double-releases stock.
+6. If incrementing `Product.stock` fails for any reason, the transaction aborts and `Reservation.status` remains `active` rather than leaving `expired` with unreleased stock.
+7. Similarly, `cancel` runs inside a transaction using `Reservation.findOneAndUpdate({ _id, status: "active", expiresAt: { $gt: now } }, { $set: { status: "cancelled", cancelledAt: now } }, { session })` before incrementing `Product.stock`.
+
+---
+
+## 11. Test plan
+
+Automated integration and concurrency tests run against a MongoDB replica-set test instance (for example, `MongoMemoryReplSet`) using a **controllable clock** (injected `now()` provider or test fake timers) so 30-minute expiries execute deterministically in milliseconds.
+
+| ID | Category | Scenario & Action | Expected Result |
+| --- | --- | --- | --- |
+| `TC-1` | Concurrency | Product has `stock: 1`. Fire two `POST /api/reservations` requests (`quantity: 1`) concurrently via `Promise.all`. | Exactly one request returns `201 Created` with a `reservationToken`; the other returns `409 Conflict`. Final `Product.stock` is `0` (never `-1`), and only one `Reservation` exists. |
+| `TC-2` | Concurrency | Product has `stock: 2`. Fire two concurrent requests: one `POST /api/reservations` (`quantity: 2`) and one `PATCH /api/products/:id/stock` (`delta: -1`). | One succeeds and the other returns `409 Conflict`. Final `Product.stock` is `0` or `1`, never negative. |
+| `TC-3` | Transaction rollback | Simulate a database write failure on `Reservation.create` inside the reservation creation transaction when `Product.stock` is `3`. | Request fails (`500`); transaction rolls back so `Product.stock` remains `3` and no partial reservation exists. |
+| `TC-4` | Stock limits | Admin sends `PATCH /api/products/:id/stock` with `delta: -5` on a product with `stock: 3`, and `delta: 1000001` on another request. | Negative underflow returns `409 Conflict` (`stock` stays `3`); exceeding ceiling returns `400` or `409` without exceeding `1000000`. |
+| `TC-5` | Expiry (read-time via clock) | Product has `stock: 1`. Shopper reserves `quantity: 1` (`stock` becomes `0`). Advance controllable clock by `31 minutes`. Shopper runs `GET /api/products/search` (`inStockOnly=true`). | Search returns the product with `stock: 1`, and the reservation status in DB is `expired` with `expiredAt` set. |
+| `TC-6` | Expiry (background sweep via clock) | Product has `stock: 0` after a `quantity: 2` reservation. Advance controllable clock by `31 minutes` and invoke the background sweep function twice. | First sweep marks reservation `expired` and restores `Product.stock` to `2`. Second sweep is a no-op (`stock` remains `2`). |
+| `TC-7` | Expiry (double-release race) | One `active` reservation (`quantity: 1`), clock advanced `31 minutes`. Run read-time release and background sweep concurrently via `Promise.all`. | Reservation transitions to `expired` once; `Product.stock` increases by `1` total (not `2`). |
+| `TC-8` | Expiry (batch cap on search) | Create `120` expired `active` reservations using controllable clock. Call `GET /api/products/search` once. | At most `100` reservations are transitioned to `expired` by that single search request; remaining `20` stay `active` until the next sweep or read. |
+| `TC-9` | Expiry (terminal actions) | Reservation created, controllable clock advanced `31 minutes`. Admin calls `pickup`, or caller calls `cancel` with valid `X-Reservation-Token`, or caller calls `GET /api/reservations/:id`. | `pickup` and `cancel` return `409 Conflict` and transition reservation to `expired` (restoring stock once); `GET` returns `200 OK` with `status: "expired"`. |
+| `TC-10` | Reservation token auth | Create reservation and capture `reservationToken`. Verify DB document stores `tokenHash` (SHA-256) and not plaintext. Call `GET` and `cancel` with: (a) valid `X-Reservation-Token`, (b) wrong token, (c) no token and no JWT, (d) owning admin JWT, (e) other admin JWT. | (a) and (d) succeed (`200 OK`); (b) and (e) return `403 Forbidden`; (c) returns `401 Unauthorized`. `shopperPhone` in body never grants cancel access. |
+| `TC-11` | Cross-store access | Store Admin A attempts `PATCH`/`DELETE` on Admin B's store, `POST`/`GET`/`PATCH`/`DELETE`/`stock` on Admin B's product, or `GET reservations`/`pickup` on Admin B's reservation. | Every request returns `403 Forbidden`. Store Admin B's data is unchanged. |
+| `TC-12` | Auth & rate limits | Signup with duplicate email; login with wrong password; access protected route without JWT; exceed `login` (10 req) and `signup` (5 req) rate limits. | Duplicate email returns `409`; bad password or missing JWT returns `401`; exceeding rate limits returns `429 Too Many Requests`. |
+| `TC-13` | Multi-category | Admin creates products in `shoes`, `watches`, `clothing`, and `luggage` with different `attributes` keys. Shopper filters with `category=watches&attr.strap=resin`. | All categories save and return via the same `Product` model; search returns only the matching watch variant. |
+| `TC-14` | Search, pagination & price | Create product with `price: 50000000` (no ceiling). Seed 5 items across cities/PINs. Test `skip = (page - 1) * limit` with `page=2&limit=2`, `limit=100`, `limit=101`, and `sort=price_desc`. | High price saves (`201`). `page=2&limit=2` returns items 3–4; `limit=100` succeeds (`200`); `limit=101` fails (`400`). Filters combine with AND. |
+| `TC-15` | Regex escaping & attributes | Search with `q=Nike (Air)+[1]*`, `mallName=Mall.*`, `attr.color=black+white`, and invalid `attr.bad$key=1` or `q` length `101`. | Special regex characters are matched literally without error (`200`); invalid attribute key or oversized query returns `400`. |
+| `TC-16` | Single GETs & route order | Call `GET /api/stores/:storeId`, `GET /api/products/:productId`, and `GET /api/products/search`. | `GET /api/stores/:storeId` returns `200` (without `createdBy`); `GET /api/products/:productId` returns `200` with `store`; `/api/products/search` routes to search (`200`), not `:productId` (`400`). |
+| `TC-17` | Pickup & product delete | Admin marks active reservation `picked_up`, then tries `pickup` again. On another product with an active hold, admin edits price then tries `DELETE /api/products/:id`, then cancels hold and deletes product. | First `pickup` returns `200` (stock unchanged); second returns `409`. Price edit keeps `productSnapshot.price` unchanged; `DELETE` with active hold returns `409`; after cancel, `DELETE` returns `200`. |
+| `TC-18` | Store delete rules | Store has 1 product (`stock: 0`, no active holds) and 1 historical `picked_up` reservation. Admin calls `DELETE /api/stores/:id`. Then admin deletes that product and calls `DELETE /api/stores/:id` again. | First delete returns `409 Conflict`. Second delete returns `200 OK`, deletes store, and keeps the historical `Reservation` document in DB. |
+| `TC-19` | Validation & unknown fields | Submit unknown field (`extra: true`) in signup, store, product, or reservation bodies; invalid `pinCode`; negative `price`; `quantity: 11`; `minPrice > maxPrice`; invalid ObjectId; `stock` inside `PATCH /api/products/:id`. | Every case returns `400 Bad Request` with `error.code: "VALIDATION_ERROR"`. |
+
+---
+
+## 12. Proposed folder structure
+
+This layout is proposed for implementation and is not created at this stage.
+
+```text
+stockspot/
+├── SPEC.md
+├── README.md
+├── .gitignore
+├── .env.example
+├── package.json                  # Monorepo scripts (dev, test, lint)
+├── client/                       # React + Vite frontend
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js
+│   └── src/
+│       ├── main.jsx
+│       ├── App.jsx
+│       ├── api/                  # Fetch wrapper and endpoint helpers
+│       ├── context/              # Auth context for store admin JWT
+│       ├── components/           # Shared UI (SearchBar, ProductCard, ReservationModal, Navbar)
+│       └── pages/
+│           ├── SearchPage.jsx                   # Public shopper search and reservation trigger
+│           ├── ReservationConfirmationPage.jsx  # Shows one-time token, countdown, pickup details, cancel button
+│           ├── LoginPage.jsx                    # Store admin login
+│           ├── SignupPage.jsx                   # Store admin signup
+│           ├── DashboardPage.jsx                # Store list and creation
+│           ├── InventoryPage.jsx                # Product CRUD and stock +/- controls
+│           └── ReservationsPage.jsx             # Store reservations list, pickup, cancel
+└── server/                       # Express + Mongoose backend
+    ├── package.json
+    └── src/
+        ├── index.js              # Entry point: DB connect, server listen, start sweep
+        ├── app.js                # Express app setup, route order, middleware, error handler
+        ├── config/
+        │   ├── env.js            # Validated environment config (JWT, Mongo URI, rate limits)
+        │   └── clock.js          # Injectable clock provider (real Date in prod, controllable in tests)
+        ├── models/
+        │   ├── User.js
+        │   ├── Store.js
+        │   ├── Product.js
+        │   └── Reservation.js
+        ├── middleware/
+        │   ├── auth.js           # JWT verification and X-Reservation-Token verification
+        │   ├── rateLimit.js      # IP-based rate limiting for signup and login (429)
+        │   ├── validate.js       # Strict request validation (rejects unknown fields with 400)
+        │   └── errorHandler.js   # Standard error formatter
+        ├── services/
+        │   ├── expiryService.js  # Shared transactional read-time & sweep release logic
+        │   ├── reservationService.js
+        │   └── searchService.js
+        ├── routes/
+        │   ├── authRoutes.js
+        │   ├── storeRoutes.js
+        │   ├── productRoutes.js
+        │   └── reservationRoutes.js
+        ├── jobs/
+        │   └── expirySweep.js    # Interval scheduler calling expiryService
+        └── tests/                # Automated API, concurrency, transaction, and controllable-clock tests
+```
+
+---
+
+## 13. Assumptions and open questions
+
+- **[ASSUMPTION] Currency and location format**: `pinCode` uses 6-digit numeric strings and `phone` uses 10-digit numeric strings (matching Indian postal/mobile conventions). Prices are finite non-negative numbers in a single implicit currency (INR) with no upper ceiling.
+- **[ASSUMPTION] Stock ceiling**: `Product.stock` and stock adjustment `delta` magnitude are capped at `1,000,000` units to prevent overflow and invalid extreme inputs while accommodating retail store inventory.
+- **[ASSUMPTION] Store address and phone**: `Store` includes required `address` and `phone` fields so shoppers know the exact counter/street and store contact number for pickup.
+- **[ASSUMPTION] One creator per store; multiple stores per admin**: Each `Store` has one `createdBy` (`User`), and one `User` can create and manage multiple stores (for example, branches across different malls).
+- **[ASSUMPTION] Public single-store read**: `GET /api/stores/:storeId` is public (omitting `createdBy`) so shoppers can inspect store pickup details, while `GET /api/stores` (admin store list), `PATCH`, and `DELETE` require owner JWT.
+- **[ASSUMPTION] Product stock edited via dedicated endpoint**: `PATCH /api/products/:productId` updates only product metadata (and rejects `stock` with `400`); `stock` changes go exclusively through `PATCH /api/products/:productId/stock` using relative `delta` values so concurrent reservations are never overwritten by stale absolute counts.
+- **[ASSUMPTION] Reservation quantity cap**: A single reservation is capped at `10` units (`1 <= quantity <= 10`) to limit accidental or abusive stock locking while allowing small multi-unit pickups.
+- **[ASSUMPTION] Product snapshot on reservation**: `Reservation` stores `productSnapshot` (`name`, `brand`, `price`, `attributes`) at creation time so subsequent product edits do not alter the terms of an active hold or erase history after product deletion.
+- **[ASSUMPTION] Deletion guards**: Deleting a `Product` is blocked (`409 Conflict`) while any `active` non-expired reservation exists; deleting a `Store` is blocked (`409 Conflict`) while any `Product` document exists for that store, and historical `Reservation` records are retained after store deletion.
+- **[ASSUMPTION] Reservation token transport**: `X-Reservation-Token` header is used for shopper `GET` and `cancel` requests so the one-time secret is not exposed in URL query strings or server access logs.
+- **[ASSUMPTION] Auth rate-limit thresholds**: `POST /api/auth/login` allows `10` requests per `15 minutes` per IP and `POST /api/auth/signup` allows `5` requests per `15 minutes` per IP (configurable via env).
+- **[ASSUMPTION] Expiry batch cap**: Both the background sweep and `GET /api/products/search` read-time expiry release are capped at `100` reservations per execution (`EXPIRY_BATCH_SIZE=100`).
+- **[ASSUMPTION] Public search keyword behavior**: `q` performs escaped case-insensitive substring matching on `Product.name` and `Product.brand` rather than MongoDB `$text` search so partial queries match predictably without stemming or stopword issues.
+- **[ASSUMPTION] Attributes stored as flat string map**: `Product.attributes` is limited to 20 flat string-to-string pairs so any category variant can be queried uniformly without nested object parsing.
+- **Open question**: Should v2 add a short human-friendly pickup code (for example, `SP-4821`) alongside `reservationId` for store admins to search at the counter, while still keeping `reservationToken` for shopper authorization?
+
+---
+
+## 14. Known limitations
+
+- **Replica-set requirement**: Because reservation creation, cancellation, expiry release, and deletion guards use MongoDB multi-document transactions, MongoDB must run as a replica set (including single-node `rs0` in local development).
+- **In-process expiry sweep assumes single API instance**: The 60-second `setInterval` sweep runs inside the Node.js process. If multiple server replicas are deployed, each instance runs its own sweep (safe from double-release due to transactional locking, though redundant without a distributed lock).
+- **Bounded read-time release under high expiry bursts**: `GET /api/products/search` releases at most `100` expired reservations per request; if thousands expire at the exact same second, remaining holds clear over subsequent sweeps/searches.
+- **Substring search scaling**: Escaped regex matching on `q`, `mallName`, and dynamic `attr.<key>` filters does not leverage B-tree prefix indexes at very large catalog sizes (100k+ products).
+- **No geospatial radius matching**: Location filtering matches exact `city`, exact `pinCode`, or `mallName` text. Nearby stores in adjacent PIN codes will not appear unless the shopper searches at the `city` level.
+- **Unrecoverable lost reservation token**: Because only the SHA-256 hash of `reservationToken` is stored, a shopper who closes or loses the confirmation page cannot recover the token to view or cancel their hold (though the store admin can still view or cancel it, and unclaimed holds auto-expire after 30 minutes).
+- **No real-time notifications or live stock push**: Store admins are not pushed live alerts on new reservations unless they refresh/poll the reservations list, and shoppers are not notified by SMS or email when a hold is about to expire.
+
+---
+
+## 15. Security
+
+- **JWT secret and expiry**: `JWT_SECRET` (minimum 32 random characters in non-test environments) and `JWT_EXPIRES_IN` (default `24h`) are read exclusively from environment variables. The server refuses to start if `JWT_SECRET` is missing. JWTs are signed and verified with an explicit algorithm (`HS256`) and carry only `sub` (`user._id`) and `role`.
+- **Password hashing**: Passwords are hashed using `bcrypt` with cost factor `12` (configurable via `BCRYPT_ROUNDS`, minimum `10`). Plaintext passwords and `passwordHash` are never logged or returned in any response.
+- **Rate limiting on authentication**: `POST /api/auth/login` (10 requests / 15 min per IP) and `POST /api/auth/signup` (5 requests / 15 min per IP) enforce rate limits and respond with `429 Too Many Requests` (`RATE_LIMITED`) and `Retry-After` headers when exceeded.
+- **One-time reservation tokens**: Generated via `crypto.randomBytes(32)` (base64url/hex), returned once at creation, stored solely as a SHA-256 hex digest (`tokenHash`), and verified using constant-time comparison (`crypto.timingSafeEqual`).
+- **Strict input validation & ReDoS protection**: Unknown request fields are rejected with `400 Bad Request`. Regex inputs (`q`, `mallName`, `attr.*`) are length-capped and escaped for all regex metacharacters before query execution.
+- **No secrets in Git**: `.env`, database credentials, and JWT secrets are excluded via `.gitignore` and never committed to source control; only `.env.example` with empty/placeholder values is tracked.
