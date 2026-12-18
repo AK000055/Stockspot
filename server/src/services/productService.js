@@ -5,6 +5,7 @@ import Reservation from "../models/Reservation.js";
 import { now } from "../config/clock.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { assertProductStoreOwner } from "../middleware/requireStoreOwner.js";
+import { formatPublicProduct } from "./searchService.js";
 
 const MAX_STOCK = 1000000;
 
@@ -101,4 +102,26 @@ export async function adjustProductStock({ productId, userId, delta }) {
   }
 
   return updated.toJSON();
+}
+
+export async function getPublicProductById({ productId }) {
+  // Step 6 inserts the bounded read-time expiry release here (SPEC section 10). Not implemented in Step 5.
+
+  const product = await Product.findById(productId)
+    .select("storeId name brand category sku price stock attributes createdAt updatedAt")
+    .lean();
+
+  if (!product) {
+    throw new AppError(404, "NOT_FOUND", "Product not found");
+  }
+
+  const store = await Store.findById(product.storeId)
+    .select("name city pinCode mallName address phone")
+    .lean();
+
+  if (!store) {
+    throw new AppError(404, "NOT_FOUND", "Product not found");
+  }
+
+  return formatPublicProduct(product, store);
 }

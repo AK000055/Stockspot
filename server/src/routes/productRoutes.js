@@ -6,7 +6,9 @@ import {
   updateProductMetadata,
   deleteProduct,
   adjustProductStock,
+  getPublicProductById,
 } from "../services/productService.js";
+import { searchProducts } from "../services/searchService.js";
 
 const productUpdateSchema = {
   name: { type: "string", required: false, minLength: 2, maxLength: 120 },
@@ -32,7 +34,24 @@ export function createProductRouter() {
   const router = Router();
 
   // Route order per SPEC.md section 6:
-  // Step 5 MUST register GET /search before GET /:productId here.
+  // GET /search MUST be registered before GET /:productId so "search" is not parsed as :productId.
+  router.get("/search", async (req, res, next) => {
+    try {
+      const result = await searchProducts(req.query);
+      return res.status(200).json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/:productId", validateObjectId("productId"), async (req, res, next) => {
+    try {
+      const product = await getPublicProductById({ productId: req.params.productId });
+      return res.status(200).json(product);
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   router.patch(
     "/:productId",

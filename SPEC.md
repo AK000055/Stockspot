@@ -584,6 +584,8 @@ stockspot/
 - **[ASSUMPTION] Expiry batch cap**: Both the background sweep and `GET /api/products/search` read-time expiry release are capped at `100` reservations per execution (`EXPIRY_BATCH_SIZE=100`).
 - **[ASSUMPTION] Public search keyword behavior**: `q` performs escaped case-insensitive substring matching on `Product.name` and `Product.brand` rather than MongoDB `$text` search so partial queries match predictably without stemming or stopword issues.
 - **[ASSUMPTION] Attributes stored as flat string map**: `Product.attributes` is limited to 20 flat string-to-string pairs so any category variant can be queried uniformly without nested object parsing.
+- **[ASSUMPTION] Unknown query parameters**: Unknown query parameters on search and list endpoints return `400 VALIDATION_ERROR`.
+- **[ASSUMPTION] Store-first search resolution**: Search resolves matching store IDs first when store location filters are provided, then queries products by `storeId`.
 - **Open question**: Should v2 add a short human-friendly pickup code (for example, `SP-4821`) alongside `reservationId` for store admins to search at the counter, while still keeping `reservationToken` for shopper authorization?
 
 ---
