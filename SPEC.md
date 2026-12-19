@@ -27,6 +27,7 @@ Target users:
 - Atomic stock adjustments that never allow stock to drop below zero.
 - Public shopper product search filtered by location (city, PIN code, optional mall name, or browser-provided coordinates and radius with distance sorting), category, brand, keyword, price range, stock availability, and dynamic variant attributes.
 - Optional store coordinates (`location` GeoJSON Point) and an external Google Maps directions link per store.
+- **v2 amendment**: Optional store coordinates and radius search are allowed. See Section 7. This amends fixed decision 5 for v2.
 - Unauthenticated shopper reservation creation (30-minute hold) returning a one-time reservation token (with only its SHA-256 hash persisted), plus reservation lookup (with store pickup contact embed) and cancellation using that token.
 - Store admin reservation listing, lookup, cancellation, and pickup completion (`picked_up`).
 - Store verification workflow: store admin verification requests (with optional GSTIN format check) reviewed and approved/rejected by a platform reviewer.
@@ -353,7 +354,7 @@ In Express, static path segments must be registered **before** parameterized `:i
 
 ### Key response contents
 
-- **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` and `totpSecretEncrypted` never included). When `totpEnabled` is `true` (`[STRETCH]`), login returns `{ mfaRequired: true, mfaToken }` instead of a full token until verified at `/api/auth/totp/verify`.
+- **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` and `totpSecretEncrypted` never included). When TOTP is disabled (including this v2 baseline without `[STRETCH]` TOTP), `POST /api/auth/login` returns exactly `{ token, user }`, unchanged from v1. When `totpEnabled` is `true` (`[STRETCH]`), login returns `{ mfaRequired: true, mfaToken }` instead of a full token until verified at `/api/auth/totp/verify`.
 - **Store admin endpoints (`POST`, `GET` list, `PATCH`)**: Return store object(s) (`id`, `createdBy`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `location`, `gstin`, `verificationStatus`, `verificationRequestedAt`, `verifiedAt`, `verifiedBy`, `rejectionReason`, `createdAt`, `updatedAt`). `DELETE` returns `{ deleted: true, id }`.
 - **Public store endpoint (`GET /api/stores/:storeId`)**: Returns public store details (`id`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `location`, `verificationStatus`, `createdAt`, `updatedAt`, omitting `createdBy`, `gstin`, `verifiedBy`, and `rejectionReason` `[ASSUMPTION]`).
 - **Admin verification endpoints**: `GET /api/admin/verifications` returns `{ items, page, limit, totalItems, totalPages }` of stores awaiting or resolved by review. `PATCH /api/admin/stores/:storeId/verification` returns the updated `Store`.
@@ -401,7 +402,8 @@ Before executing the search query, the server runs a **bounded** read-time expir
 - All provided filters combine with logical **AND**.
 - If any store-location filter (`city`, `pinCode`, `mallName`, or `lat`/`lng`) is provided, matching `Store` IDs are resolved first; if zero stores match, search returns an empty `items` array with `totalItems: 0` and `totalPages: 0`.
 - When `lat` and `lng` are present, stores are filtered within `radiusKm` (default `25`) using `$geoWithin` with `$centerSphere: [[lng, lat], radiusKm / 6378.1]`. Stores without a saved `location` are excluded automatically.
-- **500-store cap**: If more than `500` stores match the geospatial location query, the server returns `400 VALIDATION_ERROR` asking the user to reduce `radiusKm`.
+- **500-store cap**: If more than `500` stores match the geospatial location query, the server returns `400 VALIDATION_ERROR` (`"Reduce radiusKm to see fewer stores."`).
+- **`[ASSUMPTION]` 5,000-product cap on distance-sorted search**: Distance-sorted search (`sort=distance`) evaluates at most `5000` matching products. Above `5000`, the server returns `400 VALIDATION_ERROR` asking the user to narrow filters or `radiusKm` (`"Narrow your filters or radiusKm."`).
 - For each returned item when `lat` and `lng` are sent, `distanceKm` is calculated using the haversine straight-line formula and rounded to one decimal place.
 - Multiple `attr.<key>` parameters each add an **AND** condition on the corresponding key inside `Product.attributes`.
 - `minPrice` greater than `maxPrice` returns `400 Bad Request`.
@@ -444,7 +446,7 @@ All string inputs are trimmed before validation. **Every JSON request body rejec
 | Store update | Allowed fields only | At least one updatable field (`name`, `city`, `pinCode`, `mallName`, `address`, `phone`, or paired `latitude`/`longitude`) must be present; unknown or server-managed fields (including `createdBy`, `verificationStatus`, `verifiedBy`, `verifiedAt`) rejected with `400`. |
 | Verification request | `gstin` | Optional string, trimmed uppercase, matches `/^[0-9A-Z]{15}$/` (format check only). |
 | Verification request | `declaration` | Required Boolean; must be strictly `true` (`400 VALIDATION_ERROR` otherwise). |
-| Verification review | `decision`, `reason` | `decision` required enum (`approve`, `reject`); `reason` required string length `1` to `300` when `decision === "reject"`. |
+| Verification review | `decision`, `reason` | `decision` required enum (`approve`, `reject`); `reason` required string length `1` to `300` when `decision === "reject"` and not allowed when `decision === "approve"` (`400 VALIDATION_ERROR`). |
 | Product | `name` | Required on create, length 2 to 120. |
 | Product | `brand` | Required on create, length 1 to 80. |
 | Product | `category` | Required on create, length 2 to 50, normalized lowercase. |
@@ -585,13 +587,13 @@ Automated integration and concurrency tests run against a MongoDB replica-set te
 | `TC-40` | Non-owner verification request | Store Admin B calls `POST /api/stores/:storeId/verification-request` for Store Admin A's store. | Returns `403 Forbidden`; store verification state is unchanged. |
 | `TC-41` | Reviewer route isolation | `store_admin` calls `GET /api/admin/verifications` or `PATCH /api/admin/stores/:storeId/verification`. | Returns `403 Forbidden`. |
 | `TC-42` | Approve pending verification | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "approve" }` on a `pending` store, then shopper queries `GET /api/products/search`. | Reviewer patch returns `200 OK` (`verificationStatus: "verified"`, `verifiedBy`, `verifiedAt` set); search results show `store.verificationStatus: "verified"`. |
-| `TC-43` | Approve non-pending store | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "approve" }` on an `unverified`, `verified`, or `rejected` store. | Returns `409 Conflict`. |
-| `TC-44` | Reject without reason | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "reject" }` and empty or missing `reason`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
-| `TC-45` | Server-managed verification fields | Admin sends `verificationStatus`, `verifiedBy`, or `verifiedAt` in `POST /api/stores` or `PATCH /api/stores/:storeId`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
-| `TC-46` | Reservation store contact embed | Call `GET /api/reservations/:reservationId` with valid `X-Reservation-Token` or owner JWT vs missing/wrong/malformed token. | Valid credentials return `200 OK` including `store` (`id`, `name`, `address`, `phone`, `city`, `pinCode`, `mallName`, `verificationStatus`); missing returns `401`, malformed returns `400`, non-matching returns `403` without exposing store details. |
+| `TC-43` | Approve non-pending & reject without reason | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "approve" }` on an `unverified`, `verified`, or `rejected` store, or sends `{ decision: "reject" }` with empty or missing `reason`. | Non-pending approve returns `409 Conflict`; missing/invalid `reason` on reject (or sending `reason` on approve) returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-44` | Server-managed verification fields | Admin sends `verificationStatus`, `verifiedBy`, `verifiedAt`, `verificationRequestedAt`, `rejectionReason`, or raw `location` object in `POST /api/stores` or `PATCH /api/stores/:storeId`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-45` | 5,000-product distance-sort cap | Seed `5001` matching products on a store within radius and call `GET /api/products/search?lat=...&lng=...&sort=distance`. | Returns `400 Bad Request` (`VALIDATION_ERROR`, `"Narrow your filters or radiusKm."`). |
+| `TC-46` | Reservation store contact embed | Call `GET /api/reservations/:reservationId` with valid `X-Reservation-Token` or owner JWT vs missing/wrong/malformed token. | Valid credentials return `200 OK` including `store` (`id`, `name`, `address`, `phone`, `city`, `pinCode`, `mallName`, `verificationStatus`); missing returns `401` with no store data, malformed returns `400`, non-matching returns `403`. |
 | `TC-47` | TOTP MFA lifecycle `[STRETCH]` | Run only if TOTP `[STRETCH]` is implemented: call `/api/auth/totp/setup`, enable with 6-digit code, log in (expect `mfaRequired` + `mfaToken`), exchange `/api/auth/totp/verify`, and exceed verify rate limit. | Setup/enable/verify succeed and issue full JWT only after valid 6-digit TOTP code; bad codes return `401`; repeated invalid attempts trigger `429`. |
 
-Note: v2 test cases continue cleanly at `TC-31` through `TC-47` (`16` core scenarios plus `TC-47` `[STRETCH]`) so existing frontend cases `TC-23` through `TC-30` keep unique identifiers.
+Test ownership: `TC-1` to `TC-22` are backend v1, `TC-23` to `TC-30` are frontend, `TC-31` to `TC-46` are backend v2, and `TC-47` is `[STRETCH]` (TOTP, not implemented in this run).
 
 ---
 
