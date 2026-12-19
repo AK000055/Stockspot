@@ -25,9 +25,13 @@ Target users:
 - Multi-store management by authenticated store admins (create, list, read, update, delete).
 - Category-agnostic product variant management where each sellable variant is one `Product` document with a flexible `attributes` map.
 - Atomic stock adjustments that never allow stock to drop below zero.
-- Public shopper product search filtered by location (city, PIN code, optional mall name), category, brand, keyword, price range, stock availability, and dynamic variant attributes.
-- Unauthenticated shopper reservation creation (30-minute hold) returning a one-time reservation token (with only its SHA-256 hash persisted), plus reservation lookup and cancellation using that token.
+- Public shopper product search filtered by location (city, PIN code, optional mall name, or browser-provided coordinates and radius with distance sorting), category, brand, keyword, price range, stock availability, and dynamic variant attributes.
+- Optional store coordinates (`location` GeoJSON Point) and an external Google Maps directions link per store.
+- Unauthenticated shopper reservation creation (30-minute hold) returning a one-time reservation token (with only its SHA-256 hash persisted), plus reservation lookup (with store pickup contact embed) and cancellation using that token.
 - Store admin reservation listing, lookup, cancellation, and pickup completion (`picked_up`).
+- Store verification workflow: store admin verification requests (with optional GSTIN format check) reviewed and approved/rejected by a platform reviewer.
+- Dedicated separate admin sign-in page for store admins and platform reviewers, plus light, dark, and system theme preferences.
+- Optional TOTP authenticator-app two-factor authentication for store admins `[STRETCH]`.
 - Transactional stock updates and automatic release of expired holds at read time and via a periodic background sweep without double-counting stock.
 
 ### Out-of-scope
@@ -35,10 +39,13 @@ Target users:
 - Payments, deposits, checkout flows, or invoicing.
 - POS sync, ERP webhooks, external retailer APIs, or web scraping.
 - Product images, media uploads, or CDN storage.
-- Geospatial search (latitude/longitude coordinates, radius queries, maps, or driving directions).
+- Map tiles, in-app turn-by-turn routing, real-time traffic, and any external mapping or routing service.
+- Legal proof of business ownership (documents or registry checks).
+- SMS or email OTP, or push notifications.
 - Delivery, shipping, courier dispatch, or order tracking.
 - Cargo or vehicle booking.
-- Shopper accounts, shopper login, or SMS/email/push notifications.
+- Shopper accounts or shopper login.
+- Offers or promotions.
 - Multi-staff role hierarchies within a single store.
 
 ---
@@ -53,6 +60,9 @@ Target users:
 - **SA-4**: As a store admin, I want to adjust a product's stock up or down atomically so inventory stays accurate and never drops below zero.
 - **SA-5**: As a store admin, I want to view all reservations for my store (filtered by status) and mark active ones as picked up or cancelled so I can manage in-store handoff.
 - **SA-6**: As a store admin, I want to be blocked from editing, deleting, or viewing another admin's stores, products, or reservations so store data remains isolated.
+- **SA-7**: As a store admin, I want to request verification for my store so shoppers can trust it.
+- **SA-8**: As a store admin, I want to sign in on a separate admin sign-in page.
+- **SA-9 `[STRETCH]`**: As a store admin, I want an optional authenticator-app code at sign-in.
 
 ### Shopper
 
@@ -60,6 +70,13 @@ Target users:
 - **SH-2**: As a shopper, I want to view a single product's details and reserve one or more units using my name and phone number so the store holds them for 30 minutes and gives me a one-time reservation token.
 - **SH-3**: As a shopper, I want my reservation request to fail cleanly if another shopper takes the last unit right before me so stock is never oversold.
 - **SH-4**: As a shopper, I want to view or cancel my active reservation using my reservation ID and one-time reservation token so I can verify my hold or return the stock to the store immediately.
+- **SH-5**: As a shopper, I want stores sorted by distance from my location so I can find nearby stock.
+- **SH-6**: As a shopper, I want an "Open in Google Maps" link to a store so I can get directions.
+- **SH-7**: As a shopper, I want the store address and phone on my hold page after reserving, without logging in.
+
+### Platform reviewer
+
+- **PR-1**: As a platform reviewer, I want to approve or reject verification requests with a reason.
 
 ---
 
@@ -69,7 +86,7 @@ All models use Mongoose schemas with automatic `createdAt` and `updatedAt` times
 
 ### User
 
-Represents an authenticated store admin account.
+Represents an authenticated store admin or platform reviewer account.
 
 | Field | Type | Required | Constraints | Default |
 | --- | --- | --- | --- | --- |
@@ -77,7 +94,9 @@ Represents an authenticated store admin account.
 | `name` | String | Yes | Trimmed, length 2 to 80 | None |
 | `email` | String | Yes | Trimmed, lowercase, unique, valid email format, max 254 | None |
 | `passwordHash` | String | Yes | Bcrypt hash (cost factor 12; never returned in API responses) | None |
-| `role` | String | Yes | Enum: `store_admin`; server-assigned on signup (client-supplied `role` is rejected) | `store_admin` |
+| `role` | String | Yes | Enum: `store_admin`, `platform_reviewer`; server-assigned (`platform_reviewer` accounts are created only by the seed script; clients cannot choose a role) | `store_admin` |
+| `totpEnabled` `[STRETCH]` | Boolean | No | Indicates whether authenticator TOTP MFA is active | `false` |
+| `totpSecretEncrypted` `[STRETCH]` | String | No | Encrypted with AES-256-GCM using `TOTP_ENC_KEY` from the environment; `select: false`, never returned | `null` |
 | `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
 | `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
 
@@ -110,6 +129,13 @@ Represents a physical retail store managed by one `User`.
 | `mallName` | String | No | Trimmed, length 1 to 100 when present | `null` |
 | `address` | String | Yes | Trimmed, length 5 to 200 | None |
 | `phone` | String | Yes | Trimmed, exact 10-digit numeric string | None |
+| `location` | GeoJSON Point (`{ type, coordinates }`) | No | `type: "Point"`, `coordinates: [longitude, latitude]` (`-180` to `180`, `-90` to `90`); latitude and longitude must be provided together or not at all | `undefined` (omitted when unset) `[ASSUMPTION]` |
+| `gstin` | String | No | Trimmed uppercase `[ASSUMPTION]`, exactly 15 characters matching `/^[0-9A-Z]{15}$/` (format check only) | `null` |
+| `verificationStatus` | String | Yes | Enum: `unverified`, `pending`, `verified`, `rejected`; server-managed only | `unverified` |
+| `verificationRequestedAt` | Date | No | Timestamp of latest verification request | `null` |
+| `verifiedAt` | Date | No | Timestamp when marked `verified` | `null` |
+| `verifiedBy` | ObjectId | No | References `User._id` of reviewing `platform_reviewer` | `null` |
+| `rejectionReason` | String | No | Trimmed, length 1 to 300 when present | `null` |
 | `createdAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
 | `updatedAt` | Date | Auto | Managed by Mongoose timestamps | Current time |
 
@@ -120,6 +146,8 @@ Represents a physical retail store managed by one `User`.
 | `{ createdBy: 1 }` | Standard | Lists all stores created by an admin and checks store ownership quickly. |
 | `{ city: 1, pinCode: 1 }` | Standard | Filters nearby stores by city and PIN code during product search. |
 | `{ pinCode: 1 }` | Standard | Supports PIN-code-only store filtering during product search. |
+| `{ location: "2dsphere" }` | `sparse: true` | Accelerates `$geoWithin` radius filtering while excluding stores without saved coordinates. |
+| `{ verificationStatus: 1, createdAt: -1 }` | Standard | Lists verification requests for the `platform_reviewer` queue ordered newest-first. |
 
 **Illustrative `Store` document (plain text field list):**
 - `_id`: 6762a1b2c3d4e5f600000010
@@ -265,23 +293,30 @@ All routes are mounted under `/api`. Authenticated admin routes require `Authori
 In Express, static path segments must be registered **before** parameterized `:id` segments on the same router to prevent Express from matching static words as ObjectIds:
 
 1. Global middleware: JSON body parser (with size cap), global security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Powered-By` disabled), and auth rate limiters (on `/api/auth/signup` and `/api/auth/login`).
-2. `authRoutes`: `POST /api/auth/signup`, `POST /api/auth/login`.
-3. `storeRoutes`: `POST /api/stores`, `GET /api/stores`, `GET /api/stores/:storeId`, `PATCH /api/stores/:storeId`, `DELETE /api/stores/:storeId`, `POST /api/stores/:storeId/products`, `GET /api/stores/:storeId/products`, `GET /api/stores/:storeId/reservations`.
-4. `productRoutes`: **`GET /api/products/search` MUST be registered before `GET /api/products/:productId`**, followed by `PATCH /api/products/:productId`, `DELETE /api/products/:productId`, and `PATCH /api/products/:productId/stock`. Otherwise, `/api/products/search` would match `:productId = "search"` and fail ObjectId validation with `400`.
-5. `reservationRoutes`: `POST /api/reservations`, `GET /api/reservations/:reservationId`, `PATCH /api/reservations/:reservationId/cancel`, `PATCH /api/reservations/:reservationId/pickup`.
-6. Fallback 404 handler, followed by the global `errorHandler` middleware.
+2. `authRoutes`: `POST /api/auth/signup`, `POST /api/auth/login`, and (`[STRETCH]`) `POST /api/auth/totp/setup`, `POST /api/auth/totp/enable`, `POST /api/auth/totp/verify`.
+3. `storeRoutes`: `POST /api/stores`, `GET /api/stores`, `GET /api/stores/:storeId`, `PATCH /api/stores/:storeId`, `DELETE /api/stores/:storeId`, `POST /api/stores/:storeId/verification-request`, `POST /api/stores/:storeId/products`, `GET /api/stores/:storeId/products`, `GET /api/stores/:storeId/reservations`.
+4. `adminRoutes`: `GET /api/admin/verifications`, `PATCH /api/admin/stores/:storeId/verification` (`platform_reviewer` JWT only).
+5. `productRoutes`: **`GET /api/products/search` MUST be registered before `GET /api/products/:productId`**, followed by `PATCH /api/products/:productId`, `DELETE /api/products/:productId`, and `PATCH /api/products/:productId/stock`. Otherwise, `/api/products/search` would match `:productId = "search"` and fail ObjectId validation with `400`.
+6. `reservationRoutes`: `POST /api/reservations`, `GET /api/reservations/:reservationId`, `PATCH /api/reservations/:reservationId/cancel`, `PATCH /api/reservations/:reservationId/pickup`.
+7. Fallback 404 handler, followed by the global `errorHandler` middleware.
 
 ### Route table
 
 | Method | Path | Auth Required | Request Body | Success Status | Error Statuses |
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/api/auth/signup` | No (Rate-limited) | `name`, `email`, `password` | `201 Created` | `400`, `409`, `429` |
-| `POST` | `/api/auth/login` | No (Rate-limited) | `email`, `password` | `200 OK` | `400`, `401`, `429` |
-| `POST` | `/api/stores` | JWT (Admin) | `name`, `city`, `pinCode`, `mallName` (opt), `address`, `phone` | `201 Created` | `400`, `401` |
-| `GET` | `/api/stores` | JWT (Admin; scoped to `createdBy === user.id`) | None | `200 OK` | `401` |
+| `POST` | `/api/auth/login` | No (Rate-limited) | `email`, `password` | `200 OK` (or `mfaRequired` + 5-min `mfaToken` `[STRETCH]`) | `400`, `401`, `429` |
+| `POST` | `/api/auth/totp/setup` `[STRETCH]` | JWT (Store Admin) | None | `200 OK` (returns `otpauth://` URI once) | `401` |
+| `POST` | `/api/auth/totp/enable` `[STRETCH]` | JWT (Store Admin) | `code` (6 digits) | `200 OK` | `400`, `401`, `409` |
+| `POST` | `/api/auth/totp/verify` `[STRETCH]` | No (Rate-limited + `mfaToken`) | `mfaToken`, `code` (6 digits) | `200 OK` | `400`, `401`, `429` |
+| `POST` | `/api/stores` | JWT (`store_admin`) | `name`, `city`, `pinCode`, `mallName` (opt), `address`, `phone`, optional `latitude` + `longitude` (paired) | `201 Created` | `400`, `401`, `403` |
+| `GET` | `/api/stores` | JWT (`store_admin`; scoped to `createdBy === user.id`) | None | `200 OK` | `401` |
 | `GET` | `/api/stores/:storeId` | No (Public) | None | `200 OK` | `400`, `404` |
-| `PATCH` | `/api/stores/:storeId` | JWT (Owner) | Partial of `name`, `city`, `pinCode`, `mallName`, `address`, `phone` | `200 OK` | `400`, `401`, `403`, `404` |
+| `PATCH` | `/api/stores/:storeId` | JWT (Owner) | Partial of `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `latitude` + `longitude` (paired) | `200 OK` | `400`, `401`, `403`, `404` |
 | `DELETE` | `/api/stores/:storeId` | JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `POST` | `/api/stores/:storeId/verification-request` | JWT (Owner) | `gstin` (opt), `declaration` (`true`) | `200 OK` | `400`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/admin/verifications` | JWT (`platform_reviewer`) | None (query: `status`, `page`, `limit`) | `200 OK` | `400`, `401`, `403` |
+| `PATCH` | `/api/admin/stores/:storeId/verification` | JWT (`platform_reviewer`) | `decision` (`approve` or `reject`), `reason` (req on `reject`, 1–300) | `200 OK` | `400`, `401`, `403`, `404`, `409` |
 | `POST` | `/api/stores/:storeId/products` | JWT (Owner) | `name`, `brand`, `category`, `sku` (opt), `price`, `stock`, `attributes` | `201 Created` | `400`, `401`, `403`, `404`, `409` |
 | `GET` | `/api/stores/:storeId/products` | JWT (Owner) | None (query: `category`, `page`, `limit`) | `200 OK` | `400`, `401`, `403`, `404` |
 | `GET` | `/api/products/search` | No (Public) | None (query params; see Section 7) | `200 OK` | `400` |
@@ -295,29 +330,36 @@ In Express, static path segments must be registered **before** parameterized `:i
 | `PATCH` | `/api/reservations/:reservationId/pickup` | JWT (Owner) | None | `200 OK` | `400`, `401`, `403`, `404`, `409` |
 | `GET` | `/api/stores/:storeId/reservations` | JWT (Owner) | None (query: `status`, `page`, `limit`) | `200 OK` | `400`, `401`, `403`, `404` |
 
-**Route table note (`GET` and `cancel` reservation):** When both an `Authorization` JWT and `X-Reservation-Token` are sent, the JWT is evaluated first; a valid owner JWT grants access and ignores the token. If the JWT is absent or invalid, `X-Reservation-Token` is evaluated, and if both fail, the last-evaluated credential's error is returned (token error takes precedence when a token was supplied).
+**Route table notes:**
+- **Store coordinates & server-only fields**: `POST /api/stores` and `PATCH /api/stores/:storeId` accept optional `latitude` and `longitude` (both or neither) and store `{ type: "Point", coordinates: [longitude, latitude] }`. Any client-supplied `verificationStatus`, `verifiedBy`, or `verifiedAt` returns `400 VALIDATION_ERROR`.
+- **Reviewer access isolation**: Any `store_admin` token calling `/api/admin/verifications` or `/api/admin/stores/:storeId/verification` receives `403 Forbidden`. On `PATCH /api/admin/stores/:storeId/verification`, `decision: "approve"` requires `verificationStatus === "pending"` (`409 Conflict` otherwise).
+- **TOTP `[STRETCH]`**: When `totpEnabled` is `true`, `POST /api/auth/login` returns `{ mfaRequired: true, mfaToken }` (`5`-minute expiry `[ASSUMPTION]`) instead of a full access token; `POST /api/auth/totp/verify` exchanges valid `mfaToken` + 6-digit `code` for the full `{ token, user }`. If TOTP is not implemented in a build, it is listed as future work in Section 14.
+- **Reservation authorization (`GET` and `cancel`)**: When both an `Authorization` JWT and `X-Reservation-Token` are sent, the JWT is evaluated first; a valid owner JWT grants access and ignores the token. If the JWT is absent or invalid, `X-Reservation-Token` is evaluated, and if both fail, the last-evaluated credential's error is returned (token error takes precedence when a token was supplied).
 
 ### 6.1 Frontend pages
 
 | Route | Access | Data shown | Actions | API routes called |
 | --- | --- | --- | --- | --- |
-| `/` (`SearchPage`) | Public | Search bar, filter chips, sort, product cards (INR price, `StockBadge`, store summary), pagination | Search, filter, sort, paginate, clear filters, reserve hold | `GET /api/products/search`, `POST /api/reservations` |
-| `/holds/:reservationId` (`ReservationConfirmationPage`) | Public (uses stored `X-Reservation-Token`) | One-time access code with copy & warning, live `mm:ss` countdown, `productSnapshot`, pickup store details, missing-token message | Copy token, cancel hold (with confirmation) | `GET /api/reservations/:reservationId`, `GET /api/stores/:storeId`, `PATCH /api/reservations/:reservationId/cancel` |
-| `/login` (`LoginPage`) | Public | Email and password form, inline & form alerts | Submit credentials, redirect to intended path or `/dashboard` | `POST /api/auth/login` |
+| `/` (`SearchPage`) | Public | Search bar, browser location + radius (`radiusKm`) controls, filter chips, sort (`distance` option when coordinates active), product cards (INR price, `StockBadge`, store summary, verification badge, `distanceKm`, external Google Maps directions link), pagination, theme toggle | Search, filter, use browser location, sort, paginate, clear filters, reserve hold, switch light/dark/system theme | `GET /api/products/search`, `POST /api/reservations` |
+| `/holds/:reservationId` (`ReservationConfirmationPage`) | Public (uses stored `X-Reservation-Token`) | One-time access code with copy & warning, live `mm:ss` countdown, `productSnapshot`, embedded store pickup details (`address`, `phone`, `verificationStatus`), external Google Maps link, missing-token message | Copy token, open directions link, cancel hold (with confirmation) | `GET /api/reservations/:reservationId`, `GET /api/stores/:storeId` (optional fallback), `PATCH /api/reservations/:reservationId/cancel` |
+| `/login` (`LoginPage`) | Public | Store admin sign-in link/form (separated cleanly from dedicated admin portal view) `[ASSUMPTION]`, inline alerts | Submit credentials, enter TOTP code if `[STRETCH]` MFA required, redirect to intended path or `/dashboard` | `POST /api/auth/login`, `POST /api/auth/totp/verify` `[STRETCH]` |
+| `/admin/login` `[ASSUMPTION]` (`AdminLoginPage`) | Public | Separate admin sign-in page for store admins / platform reviewers | Authenticate and route to `/dashboard` (`store_admin`) or `/admin/verifications` (`platform_reviewer`) | `POST /api/auth/login`, `POST /api/auth/totp/verify` `[STRETCH]` |
 | `/signup` (`SignupPage`) | Public | Name, email, password form with UTF-8 byte validation | Create store admin account, redirect to `/dashboard` | `POST /api/auth/signup` |
-| `/dashboard` (`DashboardPage`) | Admin (JWT) | Owned store cards, address/city/PIN/mall, empty state | Create store dialog, delete store dialog, navigate to inventory/reservations | `GET /api/stores`, `POST /api/stores`, `DELETE /api/stores/:storeId` |
-| `/stores/:storeId/inventory` (`InventoryPage`) | Admin (JWT) | Store header, category filter, paginated product table/cards, `StockBadge`, attributes | Create/edit product metadata dialog, adjust stock (`+`/`-`/delta), delete product dialog | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/products`, `POST /api/stores/:storeId/products`, `PATCH /api/products/:productId`, `PATCH /api/products/:productId/stock`, `DELETE /api/products/:productId` |
-| `/stores/:storeId/reservations` (`ReservationsPage`) | Admin (JWT) | Status tabs (`All`, `Active`, `Picked up`, `Expired`, `Cancelled`), paginated reservations, shopper contact & snapshot | Filter by status, confirm pickup, confirm cancel | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/reservations`, `PATCH /api/reservations/:reservationId/pickup`, `PATCH /api/reservations/:reservationId/cancel` |
+| `/dashboard` (`DashboardPage`) | Admin (`store_admin` JWT) | Owned store cards (address, city, PIN, mall, optional coordinates, verification badge), empty state | Create/edit store with optional coordinates, request store verification (`gstin` + declaration), enable TOTP `[STRETCH]`, delete store dialog, navigate to inventory/reservations | `GET /api/stores`, `POST /api/stores`, `PATCH /api/stores/:storeId`, `POST /api/stores/:storeId/verification-request`, `DELETE /api/stores/:storeId`, TOTP `[STRETCH]` routes |
+| `/admin/verifications` `[ASSUMPTION]` (`AdminVerificationsPage`) | Platform Reviewer (`platform_reviewer` JWT) | Paginated store verification queue filtered by `status` (`pending`, `verified`, `rejected`), store info and optional `gstin` | Filter by status, approve pending store, reject pending store with reason | `GET /api/admin/verifications`, `PATCH /api/admin/stores/:storeId/verification` |
+| `/stores/:storeId/inventory` (`InventoryPage`) | Admin (`store_admin` JWT) | Store header, category filter, paginated product table/cards, `StockBadge`, attributes | Create/edit product metadata dialog, adjust stock (`+`/`-`/delta), delete product dialog | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/products`, `POST /api/stores/:storeId/products`, `PATCH /api/products/:productId`, `PATCH /api/products/:productId/stock`, `DELETE /api/products/:productId` |
+| `/stores/:storeId/reservations` (`ReservationsPage`) | Admin (`store_admin` JWT) | Status tabs (`All`, `Active`, `Picked up`, `Expired`, `Cancelled`), paginated reservations, shopper contact & snapshot | Filter by status, confirm pickup, confirm cancel | `GET /api/stores/:storeId`, `GET /api/stores/:storeId/reservations`, `PATCH /api/reservations/:reservationId/pickup`, `PATCH /api/reservations/:reservationId/cancel` |
 | `*` (`NotFoundPage`) | Public | Friendly 404 message | Navigate back to `/` | None |
 
 ### Key response contents
 
-- **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` never included).
-- **Store admin endpoints (`POST`, `GET` list, `PATCH`)**: Return store object(s) (`id`, `createdBy`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `createdAt`, `updatedAt`). `DELETE` returns `{ deleted: true, id }`.
-- **Public store endpoint (`GET /api/stores/:storeId`)**: Returns public store details (`id`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `createdAt`, `updatedAt`, omitting `createdBy`).
-- **Product endpoints**: Return product object(s) (`id`, `storeId`, `name`, `brand`, `category`, `sku`, `price`, `stock`, `attributes`, `createdAt`, `updatedAt`). `GET /api/products/:productId` also embeds `store: { id, name, city, pinCode, mallName, address, phone }` and runs read-time expiry release for `productId` first. `GET /api/stores/:storeId/products` returns paginated `{ items, page, limit, totalItems, totalPages }`. `DELETE` returns `{ deleted: true, id }`.
-- **Search products**: Returns `{ items, page, limit, totalItems, totalPages }` where each item includes product fields plus nested `store: { id, name, city, pinCode, mallName, address, phone }`.
-- **Reservation endpoints**: Return reservation object(s) including `id`, `productId`, `storeId`, `shopperName`, `shopperPhone`, `quantity`, `status`, `productSnapshot`, `expiresAt`, `pickedUpAt`, `cancelledAt`, `expiredAt`, `createdAt` (`tokenHash` is never returned). `POST /api/reservations` additionally returns `reservationToken` once in the `201` body. `GET /api/reservations/:reservationId` runs read-time expiry check on that reservation before returning. `GET /api/stores/:storeId/reservations` returns paginated `{ items, page, limit, totalItems, totalPages }`.
+- **Signup / Login**: Returns `{ token, user: { id, name, email, role } }` (`passwordHash` and `totpSecretEncrypted` never included). When `totpEnabled` is `true` (`[STRETCH]`), login returns `{ mfaRequired: true, mfaToken }` instead of a full token until verified at `/api/auth/totp/verify`.
+- **Store admin endpoints (`POST`, `GET` list, `PATCH`)**: Return store object(s) (`id`, `createdBy`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `location`, `gstin`, `verificationStatus`, `verificationRequestedAt`, `verifiedAt`, `verifiedBy`, `rejectionReason`, `createdAt`, `updatedAt`). `DELETE` returns `{ deleted: true, id }`.
+- **Public store endpoint (`GET /api/stores/:storeId`)**: Returns public store details (`id`, `name`, `city`, `pinCode`, `mallName`, `address`, `phone`, `location`, `verificationStatus`, `createdAt`, `updatedAt`, omitting `createdBy`, `gstin`, `verifiedBy`, and `rejectionReason` `[ASSUMPTION]`).
+- **Admin verification endpoints**: `GET /api/admin/verifications` returns `{ items, page, limit, totalItems, totalPages }` of stores awaiting or resolved by review. `PATCH /api/admin/stores/:storeId/verification` returns the updated `Store`.
+- **Product endpoints**: Return product object(s) (`id`, `storeId`, `name`, `brand`, `category`, `sku`, `price`, `stock`, `attributes`, `createdAt`, `updatedAt`). `GET /api/products/:productId` also embeds `store: { id, name, city, pinCode, mallName, address, phone, location, verificationStatus }` and runs read-time expiry release for `productId` first. `GET /api/stores/:storeId/products` returns paginated `{ items, page, limit, totalItems, totalPages }`. `DELETE` returns `{ deleted: true, id }`.
+- **Search products**: Returns `{ items, page, limit, totalItems, totalPages }` where each item includes product fields, nested `store: { id, name, city, pinCode, mallName, address, phone, location, verificationStatus }`, and `distanceKm` (number rounded to one decimal place) whenever `lat` and `lng` were supplied.
+- **Reservation endpoints**: Return reservation object(s) including `id`, `productId`, `storeId`, `shopperName`, `shopperPhone`, `quantity`, `status`, `productSnapshot`, `expiresAt`, `pickedUpAt`, `cancelledAt`, `expiredAt`, `createdAt` (`tokenHash` is never returned). `POST /api/reservations` additionally returns `reservationToken` once in the `201` body. `GET /api/reservations/:reservationId` runs read-time expiry check on that reservation before returning and also embeds `store: { id, name, address, phone, city, pinCode, mallName, verificationStatus }`. `GET /api/stores/:storeId/reservations` returns paginated `{ items, page, limit, totalItems, totalPages }`.
 
 ---
 
@@ -337,11 +379,14 @@ Before executing the search query, the server runs a **bounded** read-time expir
 | `city` | String | No | None | Case-insensitive exact match against `Store.city` |
 | `pinCode` | String | No | None | Exact match against `Store.pinCode` |
 | `mallName` | String | No | None | Escaped case-insensitive substring match against `Store.mallName` (max 100 chars) |
+| `lat` | Number | No | None | Shopper latitude (`-90` to `90`); must be supplied with `lng` (`400` if unpaired) |
+| `lng` | Number | No | None | Shopper longitude (`-180` to `180`); must be supplied with `lat` (`400` if unpaired) |
+| `radiusKm` | Number | No | `25` (when `lat` & `lng` sent) | Search radius in km (`0.1` to `50`); allowed only when both `lat` and `lng` are sent |
 | `minPrice` | Number | No | None | `Product.price >= minPrice` |
 | `maxPrice` | Number | No | None | `Product.price <= maxPrice` |
 | `attr.<key>` | String | No | None | Escaped case-insensitive exact match (`^<escapedValue>$`) against `Product.attributes.<key>` (repeatable up to 10 keys, e.g., `attr.size=UK+9&attr.color=black`) |
 | `inStockOnly` | Boolean | No | `true` | When `true`, requires `Product.stock > 0`; when `false`, includes `stock >= 0` |
-| `sort` | String enum | No | `price_asc` | One of `price_asc`, `price_desc`, `stock_desc`, `newest` |
+| `sort` | String enum | No | `price_asc` | One of `price_asc`, `price_desc`, `stock_desc`, `newest`, `distance` (`distance` allowed only with `lat` and `lng`) |
 | `page` | Integer | No | `1` | 1-based page index, min `1` |
 | `limit` | Integer | No | `20` | Page size, min `1`, max `100` |
 
@@ -354,7 +399,10 @@ Before executing the search query, the server runs a **bounded** read-time expir
 ### Filter combination
 
 - All provided filters combine with logical **AND**.
-- If any store-location filter (`city`, `pinCode`, `mallName`) is provided, matching `Store` IDs are resolved first; if zero stores match, search returns an empty `items` array with `totalItems: 0` and `totalPages: 0`.
+- If any store-location filter (`city`, `pinCode`, `mallName`, or `lat`/`lng`) is provided, matching `Store` IDs are resolved first; if zero stores match, search returns an empty `items` array with `totalItems: 0` and `totalPages: 0`.
+- When `lat` and `lng` are present, stores are filtered within `radiusKm` (default `25`) using `$geoWithin` with `$centerSphere: [[lng, lat], radiusKm / 6378.1]`. Stores without a saved `location` are excluded automatically.
+- **500-store cap**: If more than `500` stores match the geospatial location query, the server returns `400 VALIDATION_ERROR` asking the user to reduce `radiusKm`.
+- For each returned item when `lat` and `lng` are sent, `distanceKm` is calculated using the haversine straight-line formula and rounded to one decimal place.
 - Multiple `attr.<key>` parameters each add an **AND** condition on the corresponding key inside `Product.attributes`.
 - `minPrice` greater than `maxPrice` returns `400 Bad Request`.
 
@@ -366,6 +414,7 @@ Before executing the search query, the server runs a **bounded** read-time expir
 | `price_desc` | `Product.price` descending | `Product._id` ascending |
 | `stock_desc` | `Product.stock` descending | `Product._id` ascending |
 | `newest` | `Product.createdAt` descending | `Product._id` ascending |
+| `distance` | Haversine straight-line `distanceKm` ascending (requires `lat` and `lng`) | `Product._id` ascending |
 
 Pagination uses `skip = (page - 1) * limit` with `limit` up to `100`, and returns `items`, `page`, `limit`, `totalItems`, and `totalPages` (`Math.ceil(totalItems / limit)`). Requesting a `page` beyond `totalPages` returns `200 OK` with an empty `items` array.
 
@@ -382,14 +431,20 @@ All string inputs are trimmed before validation. **Every JSON request body rejec
 | Auth | `name` | Required string, length 2 to 80. |
 | Auth | `email` | Required string, valid email format, max length 254, normalized lowercase. |
 | Auth | `password` | Signup: required, 8 to 72 UTF-8 bytes. Login: required, 1 to 72 UTF-8 bytes (a short wrong password returns 401, not 400). |
-| Auth | `role` | Server-assigned as `store_admin`; any client-supplied `role` in signup or login returns `400 VALIDATION_ERROR`. |
+| Auth | `role` | Server-assigned (`store_admin` on signup; `platform_reviewer` via seed script only); any client-supplied `role` in signup or login returns `400 VALIDATION_ERROR`. |
+| Auth `[STRETCH]` | `code`, `mfaToken` | `code` must match `/^\d{6}$/`; `mfaToken` required non-empty token string when verifying TOTP. |
 | Store | `name` | Required on create, length 2 to 100. |
 | Store | `city` | Required on create, length 2 to 60, normalized lowercase. |
 | Store | `pinCode` | Required on create, matches `/^\d{6}$/`. |
 | Store | `mallName` | Optional string or `null`; when non-null string, length 1 to 100. |
 | Store | `address` | Required on create, length 5 to 200. |
 | Store | `phone` | Required on create, matches `/^\d{10}$/`. |
-| Store update | Allowed fields only | At least one updatable field (`name`, `city`, `pinCode`, `mallName`, `address`, `phone`) must be present; unknown fields (including `createdBy`) rejected with `400`. |
+| Store | `latitude`, `longitude` | Optional finite numbers (`-90 <= latitude <= 90`, `-180 <= longitude <= 180`); paired — both must be supplied together or neither (`400` otherwise). |
+| Store | Verification fields | `verificationStatus`, `verifiedBy`, and `verifiedAt` are server-managed; any client-supplied value in `POST` or `PATCH` returns `400 VALIDATION_ERROR`. |
+| Store update | Allowed fields only | At least one updatable field (`name`, `city`, `pinCode`, `mallName`, `address`, `phone`, or paired `latitude`/`longitude`) must be present; unknown or server-managed fields (including `createdBy`, `verificationStatus`, `verifiedBy`, `verifiedAt`) rejected with `400`. |
+| Verification request | `gstin` | Optional string, trimmed uppercase, matches `/^[0-9A-Z]{15}$/` (format check only). |
+| Verification request | `declaration` | Required Boolean; must be strictly `true` (`400 VALIDATION_ERROR` otherwise). |
+| Verification review | `decision`, `reason` | `decision` required enum (`approve`, `reject`); `reason` required string length `1` to `300` when `decision === "reject"`. |
 | Product | `name` | Required on create, length 2 to 120. |
 | Product | `brand` | Required on create, length 1 to 80. |
 | Product | `category` | Required on create, length 2 to 50, normalized lowercase. |
@@ -405,11 +460,14 @@ All string inputs are trimmed before validation. **Every JSON request body rejec
 | Search & list | `q`, `mallName` | Optional strings, trimmed length 1 to 100; regex-escaped before query execution. |
 | Search & list | `category`, `brand` | Optional strings, trimmed length 1 to 80 (`category` max 50). |
 | Search & list | `pinCode` | Optional string matching `/^\d{6}$/`. |
+| Search & list | `lat`, `lng` | Optional finite numbers (`-90 <= lat <= 90`, `-180 <= lng <= 180`); must be supplied together (`400` if unpaired). |
+| Search & list | `radiusKm` | Optional finite number (`0.1 <= radiusKm <= 50`, default `25`); allowed only when both `lat` and `lng` are sent (`400` otherwise). |
 | Search & list | `attr.<key>` | Max 10 `attr.*` parameters; key lowercase matching `/^[a-z0-9_]{1,30}$/`; value trimmed length 1 to 60, regex-escaped. |
 | Search & list | `minPrice`, `maxPrice` | Finite numbers `>= 0`; `minPrice <= maxPrice`. |
 | Search & list | `inStockOnly` | Must parse to `"true"` or `"false"`. |
-| Search & list | `sort` | Must be one of `price_asc`, `price_desc`, `stock_desc`, `newest`. |
+| Search & list | `sort` | Must be one of `price_asc`, `price_desc`, `stock_desc`, `newest`, `distance` (`distance` allowed only with `lat` and `lng`). |
 | Search & list | `status` (admin reservations) | Optional; must be one of `active`, `picked_up`, `expired`, `cancelled`. |
+| Search & list | `status` (reviewer queue) | Optional; must be one of `pending`, `verified`, `rejected` (default `pending`). |
 | Search & list | `page`, `limit` | Positive integers; `page >= 1`, `1 <= limit <= 100`. |
 
 ---
@@ -515,12 +573,31 @@ Automated integration and concurrency tests run against a MongoDB replica-set te
 | `TC-28` | Store reservations UI (`/stores/:storeId/reservations`) | Status tabs (`All`, `Active`, `Picked up`, `Expired`, `Cancelled`), pagination, and confirmation dialogs for pickup and cancel. | `All` omits `status` query param; pickup and cancel confirm dialogs mutate active holds only; terminal holds render no action buttons. |
 | `TC-29` | Token & auth lifecycle | Admin receives `401` on an API call; shopper opens `/holds/:id` after cancel or expiry. | `401` clears `stockspot.auth` in `localStorage` and redirects to `/login`; reservation token is kept in `sessionStorage`, never placed in URL, and removed when cancelled or expired. |
 | `TC-30` | Strict serialization & 404 page | Serialize search queries with unknown/empty keys; navigate to an unknown route `/unknown-page`. | Unknown and empty query keys are dropped before fetch; `/unknown-page` renders friendly 404 view with link to `/`. |
+| `TC-31` | Unpaired coordinates | Call `GET /api/products/search?lat=12.97` without `lng` (or `POST/PATCH /api/stores` with `latitude` only). | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-32` | Distance sort without coordinates | Call `GET /api/products/search?sort=distance` (or pass `radiusKm`) without `lat` and `lng`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-33` | Radius exclusion | Seed Store A (`2 km` from query point) and Store B (`15 km` from query point). Query with `lat`, `lng`, and `radiusKm=5`. | Returns products from Store A and excludes products from Store B. |
+| `TC-34` | Distance ascending sort | Seed stores at `1.2 km`, `4.8 km`, and `2.5 km` from query coordinates. Query `GET /api/products/search` with `lat`, `lng`, `sort=distance`. | Returned items are ordered strictly by `distanceKm` ascending (`1.2`, `2.5`, `4.8`), with `_id` ascending tie-breaker. |
+| `TC-35` | Stores without location excluded | Seed Store A with valid `location` within radius and Store B with no `location` field in the same city. Query with `lat` and `lng`. | Results include Store A's products and exclude Store B's products. |
+| `TC-36` | `distanceKm` precision | Query `GET /api/products/search` with `lat` and `lng` for a store at a non-integer distance. | Each returned item contains `distanceKm` rounded to one decimal place (plus `store.verificationStatus`). |
+| `TC-37` | 500-store radius cap | Seed `501` stores with `location` inside `radiusKm` and call `GET /api/products/search` with `lat`, `lng`, and `radiusKm`. | Returns `400 Bad Request` (`VALIDATION_ERROR`) asking the caller to narrow `radiusKm`. |
+| `TC-38` | Store verification request | Owning `store_admin` calls `POST /api/stores/:storeId/verification-request` with `{ gstin: "29ABCDE1234F1Z5", declaration: true }`. | Returns `200 OK`; `verificationStatus` becomes `pending` and `verificationRequestedAt` is set. |
+| `TC-39` | Duplicate verification request | Store is already `pending` (or `verified`). Owner submits `POST /api/stores/:storeId/verification-request` again. | Returns `409 Conflict`. |
+| `TC-40` | Non-owner verification request | Store Admin B calls `POST /api/stores/:storeId/verification-request` for Store Admin A's store. | Returns `403 Forbidden`; store verification state is unchanged. |
+| `TC-41` | Reviewer route isolation | `store_admin` calls `GET /api/admin/verifications` or `PATCH /api/admin/stores/:storeId/verification`. | Returns `403 Forbidden`. |
+| `TC-42` | Approve pending verification | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "approve" }` on a `pending` store, then shopper queries `GET /api/products/search`. | Reviewer patch returns `200 OK` (`verificationStatus: "verified"`, `verifiedBy`, `verifiedAt` set); search results show `store.verificationStatus: "verified"`. |
+| `TC-43` | Approve non-pending store | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "approve" }` on an `unverified`, `verified`, or `rejected` store. | Returns `409 Conflict`. |
+| `TC-44` | Reject without reason | `platform_reviewer` calls `PATCH /api/admin/stores/:storeId/verification` with `{ decision: "reject" }` and empty or missing `reason`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-45` | Server-managed verification fields | Admin sends `verificationStatus`, `verifiedBy`, or `verifiedAt` in `POST /api/stores` or `PATCH /api/stores/:storeId`. | Returns `400 Bad Request` (`VALIDATION_ERROR`). |
+| `TC-46` | Reservation store contact embed | Call `GET /api/reservations/:reservationId` with valid `X-Reservation-Token` or owner JWT vs missing/wrong/malformed token. | Valid credentials return `200 OK` including `store` (`id`, `name`, `address`, `phone`, `city`, `pinCode`, `mallName`, `verificationStatus`); missing returns `401`, malformed returns `400`, non-matching returns `403` without exposing store details. |
+| `TC-47` | TOTP MFA lifecycle `[STRETCH]` | Run only if TOTP `[STRETCH]` is implemented: call `/api/auth/totp/setup`, enable with 6-digit code, log in (expect `mfaRequired` + `mfaToken`), exchange `/api/auth/totp/verify`, and exceed verify rate limit. | Setup/enable/verify succeed and issue full JWT only after valid 6-digit TOTP code; bad codes return `401`; repeated invalid attempts trigger `429`. |
+
+Note: v2 test cases continue cleanly at `TC-31` through `TC-47` (`16` core scenarios plus `TC-47` `[STRETCH]`) so existing frontend cases `TC-23` through `TC-30` keep unique identifiers.
 
 ---
 
 ## 12. Proposed folder structure
 
-This layout is proposed for implementation and is not created at this stage.
+This layout is proposed for implementation and is not created at this stage. Note: v2 adds dedicated frontend admin/reviewer views (separate admin sign-in page and platform reviewer verification queue page) plus store verification and optional `[STRETCH]` TOTP routes under the same `client/src/pages/` and `server/src/` structure.
 
 ```text
 stockspot/
@@ -611,6 +688,15 @@ stockspot/
 - **[ASSUMPTION] Browser token storage for reservations**: The shopper's one-time `reservationToken` is kept in `sessionStorage` (`stockspot.hold.<reservationId>`) for the active tab across refreshes and is deleted upon cancellation or expiry.
 - **[ASSUMPTION] Browser JWT storage for admins**: Admin JWTs and user summaries are stored in `localStorage` (`stockspot.auth`), accepting the standard browser XSS tradeoff, mitigated by strict React text rendering with zero inline HTML rendering.
 - **[ASSUMPTION] Frontend request allowlisting**: The client builds every query string, request body, and custom header from explicit allowlists and omits empty fields so unknown parameters never trigger `400` rejections.
+- **[ASSUMPTION] Self-reported browser location**: Shopper coordinates (`lat`, `lng`) are voluntarily supplied by the browser/client and are not independently verified or GPS-attested.
+- **[ASSUMPTION] Straight-line distance**: Search radius filtering and `distance` sorting compute straight-line haversine distance (`$geoWithin` with `$centerSphere`), not road or travel distance.
+- **[ASSUMPTION] External Google Maps directions**: The per-store directions link (`"Open in Google Maps"`) opens Google Maps in a new browser tab or external app rather than rendering map tiles or routing inside StockSpot.
+- **[ASSUMPTION] Seed-only reviewer accounts**: `platform_reviewer` user accounts are provisioned solely by a server seed script and cannot be registered through public signup.
+- **[ASSUMPTION] Manual verification scope**: Store verification is a manual platform-reviewer decision based on an admin declaration and optional metadata; it does not legally verify or certify business ownership.
+- **[ASSUMPTION] GSTIN format-only check**: When supplied during verification request, `gstin` is validated strictly for 15-character syntax (`/^[0-9A-Z]{15}$/`) without external tax or government registry lookups.
+- **[ASSUMPTION] Browser theme preference**: Light, dark, and system theme preferences are persisted in browser `localStorage` without a server-side user preference endpoint.
+- **[ASSUMPTION] 500-store limit for distance search**: Geospatial coordinate searches reject radius matches exceeding `500` stores with `400 VALIDATION_ERROR` (requiring a smaller `radiusKm`) so in-memory haversine sorting and subsequent product `$in` queries remain bounded.
+- **[ASSUMPTION] `[STRETCH]` TOTP storage and MFA token TTL**: When `[STRETCH]` TOTP is enabled, authenticator secrets are encrypted with AES-256-GCM using `TOTP_ENC_KEY` from the environment, and `/api/auth/login` issues a short-lived `5`-minute single-purpose `mfaToken` for `/api/auth/totp/verify`.
 - **Open question**: Should v2 add a short human-friendly pickup code (for example, `SP-4821`) alongside `reservationId` for store admins to search at the counter, while still keeping `reservationToken` for shopper authorization?
 
 ---
@@ -621,7 +707,11 @@ stockspot/
 - **In-process expiry sweep assumes single API instance**: The 60-second `setInterval` sweep runs inside the Node.js process. If multiple server replicas are deployed, each instance runs its own sweep (safe from double-release due to transactional locking, though redundant without a distributed lock).
 - **Bounded read-time release under high expiry bursts**: `GET /api/products/search` releases at most `100` expired reservations per request; if thousands expire at the exact same second, remaining holds clear over subsequent sweeps/searches.
 - **Substring search scaling**: Escaped regex matching on `q`, `mallName`, and dynamic `attr.<key>` filters does not leverage B-tree prefix indexes at very large catalog sizes (100k+ products).
-- **No geospatial radius matching**: Location filtering matches exact `city`, exact `pinCode`, or `mallName` text. Nearby stores in adjacent PIN codes will not appear unless the shopper searches at the `city` level.
+- **Straight-line geospatial distance and 500-store cap**: Coordinate searches compute straight-line haversine distance via `$geoWithin` (`$centerSphere`), not road distance, exclude stores without saved `location` coordinates, and fail with `400` if more than `500` stores fall inside the radius.
+- **Self-reported shopper location**: Shopper coordinates (`lat`, `lng`) come directly from the browser/client and are not independently verified.
+- **Manual verification is not legal proof**: Store verification is a manual review workflow plus a regex format check on optional GSTINs (`^[0-9A-Z]{15}$`), with no document review or government registry verification.
+- **No map tiles or turn-by-turn routing**: Directions link externally to Google Maps; StockSpot includes no embedded map tiles, live traffic, or in-app turn-by-turn navigation.
 - **Unrecoverable lost reservation token**: Because only the SHA-256 hash of `reservationToken` is stored, a shopper who closes or loses the confirmation page cannot recover the token to view or cancel their hold (though the store admin can still view or cancel it, and unclaimed holds auto-expire after 30 minutes).
 - **In-memory rate-limit counters**: Auth rate-limit counters are stored in memory (`MemoryStore`), reset on process restart, and are not shared across multiple server instances.
-- **No real-time notifications or live stock push**: Store admins are not pushed live alerts on new reservations unless they refresh/poll the reservations list, and shoppers are not notified by SMS or email when a hold is about to expire.
+- **No SMS or email OTP, offers, or shopper accounts**: Shopper accounts, offers/promotions, SMS/email OTP verification, and real-time stock/reservation push notifications are excluded from this release.
+- **Optional TOTP MFA (`[STRETCH]` / future work)**: Authenticator-app TOTP two-factor authentication is tracked as `[STRETCH]` and remains future work if omitted from the build.
