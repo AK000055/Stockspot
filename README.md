@@ -374,8 +374,14 @@ Latest desktop (`1280x800`) and mobile (`390x844`) UI screenshots captured again
 
 ## 14. AI Tool Usage & Engineering Log
 
-- **Google Antigravity (`Gemini 4 Hydrogen`):** Full step-by-step build commits (`fb141c4`–`cb8492e`), security hardening, startup/API reliability fixes, defect logs, and documentation are recorded in [`ACTIVITY_LOG.md`](./ACTIVITY_LOG.md).
-- **Code0 Verification:** Repository commit logs and recorded transcripts contain **zero Code0 commits or Code0 sessions**; all recorded AI-assisted development entries in [`ACTIVITY_LOG.md`](./ACTIVITY_LOG.md) come strictly from verified Git history and Antigravity session records.
+- **Google Antigravity (`Gemini 4 Hydrogen` — Implementation Assistance):** Used to develop application code, tests, bug fixes, screenshots, and documentation. The implementation history through `cb8492e` is recorded in `ACTIVITY_LOG.md`. Release-hardening work prepared with Antigravity was committed by the developer in `3069067`.
+- **Code0 (Read-Only Analysis Only):** Used in **one historical session** containing six interactions for specification drafting in chat, repository-state inspection, repository gate checking, and three read-only technical code reviews. Code0 did **not** implement application code, modify repository source files, or create Git commits.
+
+| Review Activity | Code0 Contribution (Read-Only) | Developer Verification | Outcome & Attribution Note |
+| --- | --- | --- | --- |
+| Authentication & Security Review | Inspected `auth.js`, `authService.js`, and `rateLimit.js`; executed 6 checks and reported 4 ranked findings covering bcrypt's 72-byte silent truncation, DB-error handling, and in-memory rate-limit limits. | Reviewed file behavior against auth routes, unit/integration suites (`auth.test.js`, `authService.test.js`), and `SPEC.md`. | Zero code written by Code0. Antigravity commits `6222e0e` and `f18d4b6` later added the password byte-length guard (temporal order known; causation cannot be established). |
+| API & Ownership Compliance Review | Inspected 9 files (auth, rate limiting, routes, ownership middleware, services, and `SPEC.md` cross-references); produced `A1`–`A8` and `O1`–`O7` checks with file/line evidence on role separation, ownership scoping, and atomic conditional stock updates. | Cross-checked cited file/line behavior and access/ownership test suites (`auth.test.js`, `stores.test.js`, `products.test.js`). | Read-only compliance verification recorded; zero repository source files modified by Code0. |
+| Reservation, Expiry & Admin Verification Review | Inspected reservation/expiry services, admin routes/services, store verification handling, token utilities, and error handling; ran 8 checks on transactional updates, stock bounds, at-most-once restoration, pickup transitions, constant-time token comparison, and pending-only verification transitions, identifying findings and top risks. | Checked transactional behavior and verification workflows against `reservations.test.js`, `expiry.test.js`, and `v2-verification.test.js`. | Risks and verification findings documented; zero repository commits or code edits created by Code0. |
 
 ---
 
