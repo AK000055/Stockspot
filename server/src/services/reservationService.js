@@ -165,7 +165,26 @@ export async function getReservationForRequest(reservationId, req) {
   }
 
   await authorizeReservationAccess(req, reservation);
-  return reservation.toJSON();
+
+  const store = await Store.findById(reservation.storeId)
+    .select("name address phone city pinCode mallName verificationStatus")
+    .lean();
+
+  return {
+    ...reservation.toJSON(),
+    store: store
+      ? {
+          id: String(store._id),
+          name: store.name,
+          address: store.address,
+          phone: store.phone,
+          city: store.city,
+          pinCode: store.pinCode,
+          mallName: store.mallName ?? null,
+          verificationStatus: store.verificationStatus || "unverified",
+        }
+      : null,
+  };
 }
 
 export async function cancelReservation(reservationId, req) {

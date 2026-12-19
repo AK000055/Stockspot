@@ -2,6 +2,7 @@ import express from "express";
 import mongoose from "mongoose";
 import { createAuthRateLimiters } from "./middleware/rateLimit.js";
 import { createAuthRouter } from "./routes/authRoutes.js";
+import { createAdminRouter } from "./routes/adminRoutes.js";
 import { createStoreRouter } from "./routes/storeRoutes.js";
 import { createProductRouter } from "./routes/productRoutes.js";
 import { createReservationRouter } from "./routes/reservationRoutes.js";
@@ -65,6 +66,7 @@ export function createApp({
   });
 
   app.use("/api/auth", createAuthRouter(rateLimiters));
+  app.use("/api/admin", createAdminRouter());
   app.use("/api/stores", createStoreRouter());
   app.use("/api/products", createProductRouter());
   app.use("/api/reservations", createReservationRouter());
