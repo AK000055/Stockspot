@@ -527,9 +527,7 @@ export async function searchProducts(rawQuery) {
   }
 
   const storeIds = [...new Set(products.map((p) => String(p.storeId)))];
-  const storeSelect = hasCoords
-    ? "name city pinCode mallName address phone verificationStatus"
-    : "name city pinCode mallName address phone";
+  const storeSelect = "name city pinCode mallName address phone verificationStatus";
 
   const stores =
     storeIds.length > 0
@@ -541,13 +539,11 @@ export async function searchProducts(rawQuery) {
   const storeById = new Map(stores.map((s) => [String(s._id), s]));
   const items = products.map((product) => {
     const store = storeById.get(String(product.storeId));
-    if (!hasCoords) {
-      return formatPublicProduct(product, store);
+    const extra = { includeVerification: true };
+    if (hasCoords) {
+      extra.distanceKm = distanceByStoreId?.get(String(product.storeId));
     }
-    return formatPublicProduct(product, store, {
-      includeVerification: true,
-      distanceKm: distanceByStoreId?.get(String(product.storeId)),
-    });
+    return formatPublicProduct(product, store, extra);
   });
 
   return {

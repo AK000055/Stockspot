@@ -360,7 +360,7 @@ describe("Public product search", () => {
     expect(attrLiteral.body.totalItems).toBe(1);
     expect(attrLiteral.body.items[0].attributes.color).toBe("black+white");
 
-    // Verify embedded store shape and absence of createdBy
+    // Verify embedded store shape (including verificationStatus) and absence of createdBy
     const item = attrLiteral.body.items[0];
     expect(item.store).toEqual({
       id: storeLiteral.id,
@@ -370,6 +370,7 @@ describe("Public product search", () => {
       mallName: "Mall.* Central",
       address: "Shop 12, Brigade Gateway",
       phone: "9876543210",
+      verificationStatus: storeLiteral.verificationStatus,
     });
     expect(item.store.createdBy).toBeUndefined();
     expect(item.createdBy).toBeUndefined();
