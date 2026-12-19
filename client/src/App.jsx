@@ -3,8 +3,10 @@ import { MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
 import { ThemeProvider, useTheme } from "./context/ThemeContext.jsx";
+import { getRoleHomeLabel, getRoleHomePath } from "./lib/authRouting.js";
 import { useMediaQuery } from "./lib/media.js";
 import BottomTabs from "./components/BottomTabs.jsx";
+import Card from "./components/Card.jsx";
 import Navbar from "./components/Navbar.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import InventoryPage from "./pages/InventoryPage.jsx";
@@ -12,16 +14,53 @@ import LoginPage from "./pages/LoginPage.jsx";
 import NotFoundPage from "./pages/NotFoundPage.jsx";
 import ReservationConfirmationPage from "./pages/ReservationConfirmationPage.jsx";
 import ReservationsPage from "./pages/ReservationsPage.jsx";
+import ReviewerQueuePage from "./pages/ReviewerQueuePage.jsx";
 import SearchPage from "./pages/SearchPage.jsx";
 import SignupPage from "./pages/SignupPage.jsx";
 
-function ProtectedRoute({ children }) {
-  const { isAuthenticated } = useAuth();
+function RoleRoute({ allowedRoles, children }) {
+  const { isAuthenticated, user } = useAuth();
   const location = useLocation();
+
   if (!isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to="/admin/login" state={{ from: location }} replace />;
   }
+
+  if (Array.isArray(allowedRoles) && !allowedRoles.includes(user?.role)) {
+    const homePath = getRoleHomePath(user?.role);
+    const homeLabel = getRoleHomeLabel(user?.role);
+    return (
+      <div className="mx-auto max-w-lg py-12">
+        <Card className="p-8 text-center space-y-4">
+          <p className="text-[13px] font-semibold uppercase tracking-wide text-[#B91C1C] dark:text-[#FCA5A5]">
+            Access denied
+          </p>
+          <h1 className="text-[22px] font-bold text-[#1C1917] dark:text-[#F5F5F4]">
+            You don&apos;t have access to this page
+          </h1>
+          <div className="pt-2">
+            <Link
+              to={homePath}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] bg-[#0F766E] px-5 text-[15px] font-medium text-white hover:bg-[#0D5D57]"
+            >
+              {homeLabel}
+            </Link>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return children;
+}
+
+function LegacyLoginRedirect() {
+  const location = useLocation();
+  return <Navigate to="/admin/login" state={location.state} replace />;
+}
+
+function LegacySignupRedirect() {
+  return <Navigate to="/admin/signup" replace />;
 }
 
 function PageTransition({ children }) {
@@ -61,30 +100,40 @@ function AppShellInner() {
             <Routes>
               <Route path="/" element={<SearchPage />} />
               <Route path="/holds/:reservationId" element={<ReservationConfirmationPage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/admin/login" element={<LoginPage />} />
+              <Route path="/admin/signup" element={<SignupPage />} />
+              <Route path="/login" element={<LegacyLoginRedirect />} />
+              <Route path="/signup" element={<LegacySignupRedirect />} />
               <Route
                 path="/dashboard"
                 element={
-                  <ProtectedRoute>
+                  <RoleRoute allowedRoles={["store_admin"]}>
                     <DashboardPage />
-                  </ProtectedRoute>
+                  </RoleRoute>
                 }
               />
               <Route
                 path="/stores/:storeId/inventory"
                 element={
-                  <ProtectedRoute>
+                  <RoleRoute allowedRoles={["store_admin"]}>
                     <InventoryPage />
-                  </ProtectedRoute>
+                  </RoleRoute>
                 }
               />
               <Route
                 path="/stores/:storeId/reservations"
                 element={
-                  <ProtectedRoute>
+                  <RoleRoute allowedRoles={["store_admin"]}>
                     <ReservationsPage />
-                  </ProtectedRoute>
+                  </RoleRoute>
+                }
+              />
+              <Route
+                path="/reviewer"
+                element={
+                  <RoleRoute allowedRoles={["platform_reviewer"]}>
+                    <ReviewerQueuePage />
+                  </RoleRoute>
                 }
               />
               <Route path="*" element={<NotFoundPage />} />

@@ -1,7 +1,8 @@
-// Store admin sign-in page with email/password validation and redirect memory.
+// Admin and platform reviewer sign-in page with role-aware destination routing and rate-limit wait display.
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { getPostLoginPath } from "../lib/authRouting.js";
 import { getUtf8ByteLength } from "../lib/format.js";
 import Button from "../components/Button.jsx";
 import Card from "../components/Card.jsx";
@@ -11,13 +12,9 @@ import Input from "../components/Input.jsx";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginPage() {
-  const { isAuthenticated, login } = useAuth();
+  const { isAuthenticated, user, login, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-
-  const intendedDestination = location.state?.from
-    ? `${location.state.from.pathname || "/dashboard"}${location.state.from.search || ""}`
-    : "/dashboard";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,8 +22,9 @@ export default function LoginPage() {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  if (isAuthenticated) {
-    return <Navigate to={intendedDestination} replace />;
+  const hasValidAdminRole = user?.role === "store_admin" || user?.role === "platform_reviewer";
+  if (isAuthenticated && hasValidAdminRole) {
+    return <Navigate to={getPostLoginPath(user.role, location.state?.from)} replace />;
   }
 
   async function handleSubmit(event) {
@@ -54,8 +52,14 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      await login({ email: trimmedEmail, password });
-      navigate(intendedDestination, { replace: true });
+      const result = await login({ email: trimmedEmail, password });
+      const destination = getPostLoginPath(result?.user?.role, location.state?.from);
+      if (destination === "/admin/login") {
+        logout();
+        setFormError("Your account role does not have access to an admin portal.");
+        return;
+      }
+      navigate(destination, { replace: true });
     } catch (err) {
       if (err.details?.length) {
         const mapped = {};
@@ -64,7 +68,11 @@ export default function LoginPage() {
         }
         setFieldErrors(mapped);
       }
-      setFormError(err.message || "Invalid email or password.");
+      if (err.status === 401) {
+        setFormError(err.message || "Invalid email or password");
+      } else {
+        setFormError(err.message || "Invalid email or password");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -74,18 +82,18 @@ export default function LoginPage() {
     <div className="mx-auto max-w-md py-6">
       <Card className="p-6 sm:p-8 space-y-6">
         <div className="space-y-1">
-          <h1 className="text-[24px] font-bold tracking-tight text-[#1C1917]">
+          <h1 className="text-[24px] font-bold tracking-tight text-[#1C1917] dark:text-[#F5F5F4]">
             Store admin sign in
           </h1>
-          <p className="text-[15px] text-[#57534E]">
-            Manage your stores, live inventory, and customer holds.
+          <p className="text-[15px] text-[#57534E] dark:text-[#A8A29E]">
+            Sign in as a store admin or platform reviewer.
           </p>
         </div>
 
         {formError ? (
           <div
             role="alert"
-            className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+            className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
           >
             {formError}
           </div>
@@ -119,9 +127,12 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        <p className="text-center text-[14px] text-[#57534E]">
-          New to StockSpot?{" "}
-          <Link to="/signup" className="font-medium text-[#0F766E] hover:underline">
+        <p className="text-center text-[14px] text-[#57534E] dark:text-[#A8A29E]">
+          New store owner?{" "}
+          <Link
+            to="/admin/signup"
+            className="font-medium text-[#0F766E] hover:underline dark:text-[#5EEAD4]"
+          >
             Create a store admin account
           </Link>
         </p>

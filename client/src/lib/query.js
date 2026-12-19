@@ -8,6 +8,7 @@ export const SEARCH_SORT_OPTIONS = [
 export const SEARCH_RADIUS_OPTIONS = [1, 5, 10, 25, 50];
 export const DEFAULT_SEARCH_RADIUS_KM = 25;
 export const RESERVATION_STATUS_VALUES = ["active", "picked_up", "expired", "cancelled"];
+export const ADMIN_VERIFICATION_STATUSES = ["pending", "verified", "rejected"];
 export const ATTRIBUTE_KEY_REGEX = /^[a-z0-9_]{1,30}$/;
 
 function parseFiniteInRange(value, min, max) {
@@ -148,5 +149,19 @@ export function serializeStoreReservationsParams({ status, page, limit } = {}) {
   }
   appendPositiveInt(params, "page", page);
   appendPositiveInt(params, "limit", limit, 100);
+  return params;
+}
+
+export function serializeAdminVerificationsParams({ status, page, limit } = {}) {
+  const params = new URLSearchParams();
+  if (typeof status === "string" && ADMIN_VERIFICATION_STATUSES.includes(status)) {
+    params.set("status", status);
+  }
+  if (Number.isInteger(Number(page)) && Number(page) > 1) {
+    appendPositiveInt(params, "page", page);
+  }
+  if (limit !== undefined && limit !== null && limit !== "" && Number(limit) !== 20) {
+    appendPositiveInt(params, "limit", limit, 100);
+  }
   return params;
 }

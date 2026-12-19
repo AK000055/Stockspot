@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { getRoleHomePath } from "../lib/authRouting.js";
 import { getUtf8ByteLength } from "../lib/format.js";
 import Button from "../components/Button.jsx";
 import Card from "../components/Card.jsx";
@@ -11,7 +12,7 @@ import Input from "../components/Input.jsx";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function SignupPage() {
-  const { isAuthenticated, signup } = useAuth();
+  const { isAuthenticated, user, signup } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState("");
@@ -21,8 +22,9 @@ export default function SignupPage() {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+  const hasValidRole = user?.role === "store_admin" || user?.role === "platform_reviewer";
+  if (isAuthenticated && hasValidRole) {
+    return <Navigate to={getRoleHomePath(user.role)} replace />;
   }
 
   const passwordBytes = getUtf8ByteLength(password);
@@ -57,8 +59,8 @@ export default function SignupPage() {
     setSubmitting(true);
 
     try {
-      await signup({ name: trimmedName, email: trimmedEmail, password });
-      navigate("/dashboard", { replace: true });
+      const result = await signup({ name: trimmedName, email: trimmedEmail, password });
+      navigate(getRoleHomePath(result?.user?.role || "store_admin"), { replace: true });
     } catch (err) {
       if (err.details?.length) {
         const mapped = {};
@@ -81,10 +83,10 @@ export default function SignupPage() {
     <div className="mx-auto max-w-md py-6">
       <Card className="p-6 sm:p-8 space-y-6">
         <div className="space-y-1">
-          <h1 className="text-[24px] font-bold tracking-tight text-[#1C1917]">
+          <h1 className="text-[24px] font-bold tracking-tight text-[#1C1917] dark:text-[#F5F5F4]">
             Create store admin account
           </h1>
-          <p className="text-[15px] text-[#57534E]">
+          <p className="text-[15px] text-[#57534E] dark:text-[#A8A29E]">
             Publish store inventory and let nearby shoppers hold items for pickup.
           </p>
         </div>
@@ -92,7 +94,7 @@ export default function SignupPage() {
         {formError ? (
           <div
             role="alert"
-            className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+            className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
           >
             {formError}
           </div>
@@ -143,9 +145,12 @@ export default function SignupPage() {
           </Button>
         </form>
 
-        <p className="text-center text-[14px] text-[#57534E]">
+        <p className="text-center text-[14px] text-[#57534E] dark:text-[#A8A29E]">
           Already registered?{" "}
-          <Link to="/login" className="font-medium text-[#0F766E] hover:underline">
+          <Link
+            to="/admin/login"
+            className="font-medium text-[#0F766E] hover:underline dark:text-[#5EEAD4]"
+          >
             Sign in
           </Link>
         </p>

@@ -1,5 +1,6 @@
 import { apiFetch } from "./client.js";
 import {
+  serializeAdminVerificationsParams,
   serializeSearchParams,
   serializeStoreProductsParams,
   serializeStoreReservationsParams,
@@ -47,18 +48,99 @@ export function getPublicStore(storeId) {
   });
 }
 
-export function createStore({ name, city, pinCode, mallName, address, phone }) {
+function hasValidCoordinatePair(latitude, longitude) {
+  if (
+    latitude === "" ||
+    latitude === null ||
+    latitude === undefined ||
+    longitude === "" ||
+    longitude === null ||
+    longitude === undefined
+  ) {
+    return false;
+  }
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+export function createStore({
+  name,
+  city,
+  pinCode,
+  mallName,
+  address,
+  phone,
+  latitude,
+  longitude,
+}) {
   const trimmedMall = typeof mallName === "string" ? mallName.trim() : "";
+  const body = {
+    name: String(name ?? "").trim(),
+    city: String(city ?? "").trim(),
+    pinCode: String(pinCode ?? "").trim(),
+    mallName: trimmedMall ? trimmedMall : null,
+    address: String(address ?? "").trim(),
+    phone: String(phone ?? "").trim(),
+  };
+
+  if (hasValidCoordinatePair(latitude, longitude)) {
+    body.latitude = Number(latitude);
+    body.longitude = Number(longitude);
+  }
+
   return apiFetch("/api/stores", {
     method: "POST",
-    body: {
-      name: String(name ?? "").trim(),
-      city: String(city ?? "").trim(),
-      pinCode: String(pinCode ?? "").trim(),
-      mallName: trimmedMall ? trimmedMall : null,
-      address: String(address ?? "").trim(),
-      phone: String(phone ?? "").trim(),
-    },
+    body,
+    attachAuth: true,
+  });
+}
+
+export function updateStore(
+  storeId,
+  { name, city, pinCode, mallName, address, phone, latitude, longitude }
+) {
+  const body = {};
+  if (name !== undefined) body.name = String(name).trim();
+  if (city !== undefined) body.city = String(city).trim();
+  if (pinCode !== undefined) body.pinCode = String(pinCode).trim();
+  if (mallName !== undefined) {
+    const trimmedMall = typeof mallName === "string" ? mallName.trim() : "";
+    body.mallName = trimmedMall ? trimmedMall : null;
+  }
+  if (address !== undefined) body.address = String(address).trim();
+  if (phone !== undefined) body.phone = String(phone).trim();
+  if (hasValidCoordinatePair(latitude, longitude)) {
+    body.latitude = Number(latitude);
+    body.longitude = Number(longitude);
+  }
+
+  return apiFetch(`/api/stores/${encodeURIComponent(storeId)}`, {
+    method: "PATCH",
+    body,
+    attachAuth: true,
+  });
+}
+
+export function requestStoreVerification(storeId, { gstin, declaration }) {
+  const body = {
+    declaration: declaration === true,
+  };
+  const trimmedGstin = typeof gstin === "string" ? gstin.trim().toUpperCase() : "";
+  if (trimmedGstin) {
+    body.gstin = trimmedGstin;
+  }
+
+  return apiFetch(`/api/stores/${encodeURIComponent(storeId)}/verification-request`, {
+    method: "POST",
+    body,
     attachAuth: true,
   });
 }
@@ -191,6 +273,27 @@ export function listStoreReservations(storeId, filters) {
   const params = serializeStoreReservationsParams(filters);
   return apiFetch(withQuery(`/api/stores/${encodeURIComponent(storeId)}/reservations`, params), {
     method: "GET",
+    attachAuth: true,
+  });
+}
+
+export function listAdminVerifications(filters) {
+  const params = serializeAdminVerificationsParams(filters);
+  return apiFetch(withQuery("/api/admin/verifications", params), {
+    method: "GET",
+    attachAuth: true,
+  });
+}
+
+export function reviewStoreVerification(storeId, { decision, reason }) {
+  const body = { decision };
+  if (decision === "reject") {
+    body.reason = String(reason ?? "").trim();
+  }
+
+  return apiFetch(`/api/admin/stores/${encodeURIComponent(storeId)}/verification`, {
+    method: "PATCH",
+    body,
     attachAuth: true,
   });
 }
