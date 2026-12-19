@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
-export async function connectDB(mongoUri) {
-  await mongoose.connect(mongoUri);
+export async function connectDB(mongoUri, options = {}) {
+  await mongoose.connect(mongoUri, options);
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   const isReplicaSet = Boolean(hello.setName) || hello.msg === "isdbgrid";
 

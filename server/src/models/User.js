@@ -28,7 +28,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      enum: ["store_admin"],
+      enum: ["store_admin", "platform_reviewer"],
       default: "store_admin",
     },
   },

@@ -36,6 +36,8 @@ function validateStringField(field, rawValue, rules, details) {
   let value = rules.trim === false ? rawValue : rawValue.trim();
   if (rules.lowercase) {
     value = value.toLowerCase();
+  } else if (rules.uppercase) {
+    value = value.toUpperCase();
   }
 
   if (rules.minLength !== undefined && value.length < rules.minLength) {
@@ -110,6 +112,20 @@ function validateNumberField(field, rawValue, rules, details) {
   return rawValue;
 }
 
+function validateBooleanField(field, rawValue, rules, details) {
+  if (typeof rawValue !== "boolean") {
+    details.push({ field, message: `${field} must be a boolean` });
+    return undefined;
+  }
+
+  if (rules.literalTrue && rawValue !== true) {
+    details.push({ field, message: `${field} must be true` });
+    return undefined;
+  }
+
+  return rawValue;
+}
+
 function validateAttributesField(field, rawValue, details) {
   if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
     details.push({ field, message: `${field} must be a plain key-value object` });
@@ -156,7 +172,10 @@ function validateAttributesField(field, rawValue, details) {
   return normalized;
 }
 
-export function validateBody(schema, { minFields = 0, forbiddenMessages = {} } = {}) {
+export function validateBody(
+  schema,
+  { minFields = 0, forbiddenMessages = {}, pairedFields = [] } = {}
+) {
   const allowedFields = Object.keys(schema);
 
   return (req, res, next) => {
@@ -215,9 +234,24 @@ export function validateBody(schema, { minFields = 0, forbiddenMessages = {} } =
       } else if (rules.type === "number") {
         const val = validateNumberField(field, rawValue, rules, details);
         if (val !== undefined) sanitized[field] = val;
+      } else if (rules.type === "boolean") {
+        const val = validateBooleanField(field, rawValue, rules, details);
+        if (val !== undefined) sanitized[field] = val;
       } else if (rules.type === "attributes") {
         const val = validateAttributesField(field, rawValue, details);
         if (val !== undefined) sanitized[field] = val;
+      }
+    }
+
+    for (const [firstField, secondField] of pairedFields) {
+      const hasFirst = Object.hasOwn(body, firstField) && body[firstField] !== undefined;
+      const hasSecond = Object.hasOwn(body, secondField) && body[secondField] !== undefined;
+      if (hasFirst !== hasSecond) {
+        const missingField = hasFirst ? secondField : firstField;
+        details.push({
+          field: missingField,
+          message: `${firstField} and ${secondField} must be provided together`,
+        });
       }
     }
 

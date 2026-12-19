@@ -4,6 +4,10 @@ import {
   PasswordTooLongError,
   verifyPassword,
 } from "../services/authService.js";
+import { assertTestJwtSecret, getValidatedTestMongoUri } from "./testEnv.js";
+
+getValidatedTestMongoUri();
+assertTestJwtSecret();
 
 describe("authService.hashPassword byte-length guard", () => {
   it("throws PasswordTooLongError for a 73-byte ASCII password without echoing the password", async () => {

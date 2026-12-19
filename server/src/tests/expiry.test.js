@@ -1,13 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import { fileURLToPath } from "node:url";
-import dotenv from "dotenv";
 import mongoose from "mongoose";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { connectDB } from "../config/db.js";
 import { resetClockForTests, setClockForTests } from "../config/clock.js";
 import User from "../models/User.js";
 import Store from "../models/Store.js";
@@ -16,32 +11,10 @@ import Reservation from "../models/Reservation.js";
 import { createApp } from "../app.js";
 import { createAuthRateLimiters } from "../middleware/rateLimit.js";
 import { runExpirySweepOnce } from "../jobs/expirySweep.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootEnvPath = path.resolve(__dirname, "../../../.env");
-if (fs.existsSync(rootEnvPath)) {
-  dotenv.config({ path: rootEnvPath, quiet: true });
-}
-
-function getValidatedTestMongoUri() {
-  const uri = typeof process.env.TEST_MONGODB_URI === "string" ? process.env.TEST_MONGODB_URI.trim() : "";
-  if (!uri) {
-    console.error("TEST_MONGODB_URI is required to run tests.");
-    process.exit(1);
-  }
-  const dbName = new URL(uri).pathname.replace(/^\//, "");
-  if (!dbName.endsWith("_test")) {
-    console.error(`Refusing to run tests: database "${dbName}" must end in "_test".`);
-    process.exit(1);
-  }
-  return uri;
-}
+import { assertTestJwtSecret, connectTestDB, getValidatedTestMongoUri } from "./testEnv.js";
 
 const TEST_MONGODB_URI = getValidatedTestMongoUri();
-if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
-  console.error("JWT_SECRET must be set to at least 32 characters for tests.");
-  process.exit(1);
-}
+assertTestJwtSecret();
 
 const rateLimiters = createAuthRateLimiters();
 const app = createApp({ rateLimiters });
@@ -99,7 +72,7 @@ async function createHold(productId, quantity = 1) {
 
 describe("Reservation expiry release and background sweep", () => {
   beforeAll(async () => {
-    await connectDB(TEST_MONGODB_URI);
+    await connectTestDB(TEST_MONGODB_URI);
     await mongoose.connection.dropDatabase();
     await Promise.all([
       User.syncIndexes(),

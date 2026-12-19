@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, requireRole } from "../middleware/auth.js";
 import {
   validateBody,
   validateObjectId,
@@ -12,6 +12,7 @@ import {
   getPublicStoreById,
   updateStore,
   deleteStore,
+  requestStoreVerification,
 } from "../services/storeService.js";
 import { createProduct, listStoreProducts } from "../services/productService.js";
 import { listStoreReservations } from "../services/reservationService.js";
@@ -19,6 +20,16 @@ import { releaseExpiredReservations } from "../services/expiryService.js";
 
 const PIN_CODE_REGEX = /^\d{6}$/;
 const PHONE_REGEX = /^\d{10}$/;
+const GSTIN_REGEX = /^[0-9A-Z]{15}$/;
+
+const STORE_FORBIDDEN_FIELDS = {
+  verificationStatus: "verificationStatus is managed by the server",
+  verifiedBy: "verifiedBy is managed by the server",
+  verifiedAt: "verifiedAt is managed by the server",
+  verificationRequestedAt: "verificationRequestedAt is managed by the server",
+  rejectionReason: "rejectionReason is managed by the server",
+  location: "Send latitude and longitude instead of raw location",
+};
 
 const storeCreateSchema = {
   name: { type: "string", required: true, minLength: 2, maxLength: 100 },
@@ -43,6 +54,8 @@ const storeCreateSchema = {
     pattern: PHONE_REGEX,
     patternMessage: "phone must be a 10-digit number",
   },
+  latitude: { type: "number", required: false, min: -90, max: 90 },
+  longitude: { type: "number", required: false, min: -180, max: 180 },
 };
 
 const storeUpdateSchema = {
@@ -67,6 +80,24 @@ const storeUpdateSchema = {
     required: false,
     pattern: PHONE_REGEX,
     patternMessage: "phone must be a 10-digit number",
+  },
+  latitude: { type: "number", required: false, min: -90, max: 90 },
+  longitude: { type: "number", required: false, min: -180, max: 180 },
+};
+
+const verificationRequestSchema = {
+  gstin: {
+    type: "string",
+    required: false,
+    nullable: true,
+    uppercase: true,
+    pattern: GSTIN_REGEX,
+    patternMessage: "gstin must be a 15-character alphanumeric string",
+  },
+  declaration: {
+    type: "boolean",
+    required: true,
+    literalTrue: true,
   },
 };
 
@@ -101,10 +132,13 @@ export function createStoreRouter() {
   router.post(
     "/",
     requireAuth,
+    requireRole("store_admin"),
     validateBody(storeCreateSchema, {
       forbiddenMessages: {
         createdBy: "createdBy cannot be set by client",
+        ...STORE_FORBIDDEN_FIELDS,
       },
+      pairedFields: [["latitude", "longitude"]],
     }),
     async (req, res, next) => {
       try {
@@ -126,6 +160,25 @@ export function createStoreRouter() {
   });
 
   // Register nested :storeId/... routes before :storeId-only routes.
+  router.post(
+    "/:storeId/verification-request",
+    requireAuth,
+    validateObjectId("storeId"),
+    validateBody(verificationRequestSchema),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const updated = await requestStoreVerification({
+          storeId: req.params.storeId,
+          gstin: req.body.gstin,
+        });
+        return res.status(200).json(updated);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
   router.get(
     "/:storeId/reservations",
     requireAuth,
@@ -208,7 +261,9 @@ export function createStoreRouter() {
       minFields: 1,
       forbiddenMessages: {
         createdBy: "createdBy cannot be modified",
+        ...STORE_FORBIDDEN_FIELDS,
       },
+      pairedFields: [["latitude", "longitude"]],
     }),
     requireStoreOwner("storeId"),
     async (req, res, next) => {

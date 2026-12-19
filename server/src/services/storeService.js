@@ -1,18 +1,35 @@
 import mongoose from "mongoose";
 import Store from "../models/Store.js";
 import Product from "../models/Product.js";
+import { now } from "../config/clock.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { assertStoreOwner } from "../middleware/requireStoreOwner.js";
+
+function mapStoreCoordinates(payload) {
+  const mapped = { ...payload };
+  if (mapped.latitude !== undefined && mapped.longitude !== undefined) {
+    mapped.location = {
+      type: "Point",
+      coordinates: [mapped.longitude, mapped.latitude],
+    };
+  }
+  delete mapped.latitude;
+  delete mapped.longitude;
+  return mapped;
+}
 
 export function formatPublicStore(store) {
   const json = store.toJSON();
   delete json.createdBy;
+  delete json.gstin;
+  delete json.verifiedBy;
+  delete json.rejectionReason;
   return json;
 }
 
 export async function createStore({ userId, data }) {
   const store = await Store.create({
-    ...data,
+    ...mapStoreCoordinates(data),
     createdBy: userId,
   });
   return store.toJSON();
@@ -32,7 +49,7 @@ export async function getPublicStoreById({ storeId }) {
 }
 
 export async function updateStore({ store, updates }) {
-  Object.assign(store, updates);
+  Object.assign(store, mapStoreCoordinates(updates));
   await store.save();
   return store.toJSON();
 }
@@ -56,4 +73,34 @@ export async function deleteStore({ storeId, userId }) {
   } finally {
     await session.endSession();
   }
+}
+
+export async function requestStoreVerification({ storeId, gstin }) {
+  const updateSet = {
+    verificationStatus: "pending",
+    verificationRequestedAt: new Date(now()),
+    rejectionReason: null,
+  };
+  if (gstin !== undefined) {
+    updateSet.gstin = gstin;
+  }
+
+  const updated = await Store.findOneAndUpdate(
+    {
+      _id: storeId,
+      verificationStatus: { $in: ["unverified", "rejected"] },
+    },
+    { $set: updateSet },
+    { returnDocument: "after", runValidators: true }
+  );
+
+  if (!updated) {
+    throw new AppError(
+      409,
+      "CONFLICT",
+      "Store verification is already pending or verified"
+    );
+  }
+
+  return updated.toJSON();
 }
