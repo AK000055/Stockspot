@@ -1,6 +1,25 @@
-export const SEARCH_SORT_OPTIONS = ["price_asc", "price_desc", "stock_desc", "newest"];
+export const SEARCH_SORT_OPTIONS = [
+  "price_asc",
+  "price_desc",
+  "stock_desc",
+  "newest",
+  "distance",
+];
+export const SEARCH_RADIUS_OPTIONS = [1, 5, 10, 25, 50];
+export const DEFAULT_SEARCH_RADIUS_KM = 25;
 export const RESERVATION_STATUS_VALUES = ["active", "picked_up", "expired", "cancelled"];
 export const ATTRIBUTE_KEY_REGEX = /^[a-z0-9_]{1,30}$/;
+
+function parseFiniteInRange(value, min, max) {
+  if (value === "" || value === null || value === undefined || typeof value === "boolean") {
+    return null;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    return null;
+  }
+  return num;
+}
 
 function appendTrimmedString(params, key, value, maxLength) {
   if (typeof value !== "string") {
@@ -54,6 +73,20 @@ export function serializeSearchParams(filters = {}) {
   }
 
   appendTrimmedString(params, "mallName", filters.mallName, 100);
+
+  const lat = parseFiniteInRange(filters.lat, -90, 90);
+  const lng = parseFiniteInRange(filters.lng, -180, 180);
+  const hasCoordinates = lat !== null && lng !== null;
+
+  if (hasCoordinates) {
+    params.set("lat", String(lat));
+    params.set("lng", String(lng));
+    const radiusKm = parseFiniteInRange(filters.radiusKm, 0.1, 50);
+    if (radiusKm !== null) {
+      params.set("radiusKm", String(radiusKm));
+    }
+  }
+
   appendNonNegativeNumber(params, "minPrice", filters.minPrice);
   appendNonNegativeNumber(params, "maxPrice", filters.maxPrice);
 
@@ -88,7 +121,9 @@ export function serializeSearchParams(filters = {}) {
     params.set("inStockOnly", "false");
   }
 
-  if (typeof filters.sort === "string" && SEARCH_SORT_OPTIONS.includes(filters.sort)) {
+  if (filters.sort === "distance") {
+    params.set("sort", hasCoordinates ? "distance" : "price_asc");
+  } else if (typeof filters.sort === "string" && SEARCH_SORT_OPTIONS.includes(filters.sort)) {
     params.set("sort", filters.sort);
   }
 

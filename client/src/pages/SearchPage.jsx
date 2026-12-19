@@ -2,10 +2,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
-import { MapPin, PackageSearch, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import {
+  Crosshair,
+  ExternalLink,
+  MapPin,
+  PackageSearch,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { createReservation, getPublicProduct, searchProducts } from "../api/endpoints.js";
-import { ATTRIBUTE_KEY_REGEX } from "../lib/query.js";
+import { buildGoogleMapsDirectionsUrl } from "../lib/maps.js";
+import {
+  ATTRIBUTE_KEY_REGEX,
+  DEFAULT_SEARCH_RADIUS_KM,
+  SEARCH_RADIUS_OPTIONS,
+} from "../lib/query.js";
 import { setHoldToken } from "../lib/storage.js";
 import Badge from "../components/Badge.jsx";
 import BottomSheet from "../components/BottomSheet.jsx";
@@ -14,13 +28,13 @@ import Card from "../components/Card.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import ErrorState from "../components/ErrorState.jsx";
 import Field from "../components/Field.jsx";
-import IconButton from "../components/IconButton.jsx";
 import Input from "../components/Input.jsx";
 import PriceText from "../components/PriceText.jsx";
 import Select from "../components/Select.jsx";
 import Skeleton from "../components/Skeleton.jsx";
 import Stepper from "../components/Stepper.jsx";
 import StockBadge from "../components/StockBadge.jsx";
+import VerificationBadge from "../components/VerificationBadge.jsx";
 
 const PAGE_LIMIT = 20;
 
@@ -72,6 +86,13 @@ export default function SearchPage() {
   const [attrValueInput, setAttrValueInput] = useState("");
   const [attrInputError, setAttrInputError] = useState("");
 
+  // Browser geolocation stays strictly in component React state (never stored in localStorage).
+  const [userLocation, setUserLocation] = useState(null);
+  const [radiusKm, setRadiusKm] = useState(DEFAULT_SEARCH_RADIUS_KM);
+  const [locating, setLocating] = useState(false);
+  const [locationNotice, setLocationNotice] = useState("");
+  const [locationError, setLocationError] = useState("");
+
   const [results, setResults] = useState({
     items: [],
     page: 1,
@@ -90,11 +111,25 @@ export default function SearchPage() {
   const [reserveServerError, setReserveServerError] = useState("");
   const [submittingReserve, setSubmittingReserve] = useState(false);
 
-  const runSearch = useCallback(async (queryFilters) => {
+  const hasLocation =
+    userLocation !== null &&
+    Number.isFinite(userLocation.lat) &&
+    Number.isFinite(userLocation.lng);
+
+  const runSearch = useCallback(async (queryFilters, coords = userLocation, activeRadius = radiusKm) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await searchProducts({ ...queryFilters, limit: PAGE_LIMIT });
+      const payload = { ...queryFilters, limit: PAGE_LIMIT };
+      if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+        payload.lat = coords.lat;
+        payload.lng = coords.lng;
+        payload.radiusKm = activeRadius;
+      } else if (payload.sort === "distance") {
+        payload.sort = "price_asc";
+      }
+
+      const data = await searchProducts(payload);
       setResults({
         items: Array.isArray(data?.items) ? data.items : [],
         page: data?.page || queryFilters.page || 1,
@@ -107,11 +142,11 @@ export default function SearchPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userLocation, radiusKm]);
 
   useEffect(() => {
-    runSearch(applied);
-  }, [applied, runSearch]);
+    runSearch(applied, userLocation, radiusKm);
+  }, [applied, userLocation, radiusKm, runSearch]);
 
   function handleApplySearch(event) {
     if (event) event.preventDefault();
@@ -130,7 +165,61 @@ export default function SearchPage() {
     setAttrValueInput("");
     setAttrInputError("");
     setFilterValidationError("");
+    setUserLocation(null);
+    setRadiusKm(DEFAULT_SEARCH_RADIUS_KM);
+    setLocationNotice("");
+    setLocationError("");
     setApplied(INITIAL_FILTERS);
+  }
+
+  function handleUseLocation() {
+    setLocationError("");
+    setLocationNotice("");
+
+    if (typeof navigator === "undefined" || !navigator.geolocation?.getCurrentPosition) {
+      setLocationError("Location unavailable. Search by city or PIN code instead.");
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position?.coords?.latitude);
+        const lng = Number(position?.coords?.longitude);
+        setLocating(false);
+
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+          setLocationError("Location unavailable. Search by city or PIN code instead.");
+          return;
+        }
+
+        setUserLocation({ lat, lng });
+        setRadiusKm(DEFAULT_SEARCH_RADIUS_KM);
+        setLocationNotice("Location set for distance search.");
+        setApplied((prev) => ({ ...prev, page: 1 }));
+      },
+      () => {
+        setLocating(false);
+        setLocationError("Location unavailable. Search by city or PIN code instead.");
+      },
+      { timeout: 10000 }
+    );
+  }
+
+  function handleClearLocation() {
+    const wasNearest = draft.sort === "distance" || applied.sort === "distance";
+    setUserLocation(null);
+    setRadiusKm(DEFAULT_SEARCH_RADIUS_KM);
+    setLocationError("");
+
+    if (wasNearest) {
+      setLocationNotice("Location cleared — sorted by price low to high.");
+      setDraft((prev) => ({ ...prev, sort: "price_asc", page: 1 }));
+      setApplied((prev) => ({ ...prev, sort: "price_asc", page: 1 }));
+    } else {
+      setLocationNotice("");
+      setApplied((prev) => ({ ...prev, page: 1 }));
+    }
   }
 
   function handleAddAttribute() {
@@ -359,6 +448,9 @@ export default function SearchPage() {
                   <option value="price_desc">Price high to low</option>
                   <option value="stock_desc">Most stock</option>
                   <option value="newest">Newest</option>
+                  <option value="distance" disabled={!hasLocation}>
+                    Nearest to me
+                  </option>
                 </Select>
               </div>
 
@@ -395,6 +487,68 @@ export default function SearchPage() {
                   Search
                 </Button>
               </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5 border-t border-[#E7E5E4] pt-3 sm:flex-row sm:items-start sm:justify-between dark:border-[#44403C]">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={locating}
+                  onClick={handleUseLocation}
+                >
+                  <Crosshair className="h-4 w-4 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
+                  <span>{locating ? "Locating..." : "Use my location"}</span>
+                </Button>
+
+                {hasLocation ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={handleClearLocation}>
+                    Clear location
+                  </Button>
+                ) : null}
+              </div>
+              <p className="text-[12px] text-[#57534E] dark:text-[#A8A29E]">
+                Your location is used only in this browser to sort results.
+              </p>
+              {locationError ? (
+                <p role="alert" className="text-[13px] font-medium text-[#92400E] dark:text-[#FDE68A]">
+                  {locationError}
+                </p>
+              ) : null}
+              {locationNotice ? (
+                <p aria-live="polite" className="text-[13px] font-medium text-[#0F766E] dark:text-[#5EEAD4]">
+                  {locationNotice}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2 sm:shrink-0">
+              <label
+                htmlFor="search-radius"
+                className="text-[13px] font-medium text-[#57534E] whitespace-nowrap dark:text-[#A8A29E]"
+              >
+                Radius
+              </label>
+              <Select
+                id="search-radius"
+                aria-label="Search radius"
+                value={radiusKm}
+                disabled={!hasLocation}
+                onChange={(e) => {
+                  setRadiusKm(Number(e.target.value));
+                  setApplied((prev) => ({ ...prev, page: 1 }));
+                }}
+                className="w-32"
+              >
+                {SEARCH_RADIUS_OPTIONS.map((km) => (
+                  <option key={km} value={km}>
+                    {km} km
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
 
@@ -561,7 +715,7 @@ export default function SearchPage() {
           <span>
             {results.totalItems} {results.totalItems === 1 ? "product" : "products"} found
           </span>
-          {activeChipCount > 0 || applied.q ? (
+          {activeChipCount > 0 || applied.q || hasLocation ? (
             <button
               type="button"
               onClick={handleResetFilters}
@@ -640,30 +794,61 @@ export default function SearchPage() {
                     <div className="space-y-3 border-t border-[#E7E5E4] pt-3 dark:border-[#44403C]">
                       <div className="flex items-center justify-between gap-2">
                         <PriceText value={item.price} className="text-[20px]" />
+                        {typeof item.distanceKm === "number" && Number.isFinite(item.distanceKm) ? (
+                          <span className="rounded-[999px] border border-[#99F6E4] bg-[#CCFBF1]/70 px-2.5 py-0.5 text-[12px] font-medium text-[#115E59] dark:border-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]">
+                            {item.distanceKm.toFixed(1)} km away
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {item.store ? (
+                        <div className="space-y-2 text-[13px] text-[#57534E] dark:text-[#A8A29E]">
+                          <div className="flex items-start gap-2">
+                            <MapPin
+                              className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-[#5EEAD4]"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <p>
+                                <strong className="font-medium text-[#1C1917] dark:text-[#F5F5F4]">
+                                  {item.store.name}
+                                </strong>
+                                {" · "}
+                                {item.store.mallName
+                                  ? `${item.store.mallName}, ${item.store.city} (${item.store.pinCode})`
+                                  : `${item.store.city} (${item.store.pinCode})`}
+                              </p>
+                              <VerificationBadge
+                                status={item.store.verificationStatus}
+                                audience="shopper"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button
                           variant="primary"
                           size="sm"
                           disabled={Number(item.stock) <= 0}
                           onClick={() => openReserveSheet(item)}
+                          className="flex-1"
                         >
                           {Number(item.stock) > 0 ? "Reserve" : "Out of stock"}
                         </Button>
+                        {item.store ? (
+                          <a
+                            href={buildGoogleMapsDirectionsUrl(item.store)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#E7E5E4] bg-white px-3 text-[13px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36]"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Open in Google Maps</span>
+                          </a>
+                        ) : null}
                       </div>
-
-                      {item.store ? (
-                        <div className="flex items-start gap-2 text-[13px] text-[#57534E] dark:text-[#A8A29E]">
-                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
-                          <span>
-                            <strong className="font-medium text-[#1C1917] dark:text-[#F5F5F4]">
-                              {item.store.name}
-                            </strong>
-                            {" · "}
-                            {item.store.mallName
-                              ? `${item.store.mallName}, ${item.store.city}`
-                              : `${item.store.city} (${item.store.pinCode})`}
-                          </span>
-                        </div>
-                      ) : null}
                     </div>
                   </Card>
                 </motion.div>

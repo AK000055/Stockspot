@@ -48,6 +48,7 @@ const SAMPLE_RESERVATION = {
   shopperPhone: "9876543210",
   quantity: 1,
   status: "active",
+  store: SAMPLE_STORE,
   productSnapshot: {
     name: "Air Runner Pro",
     brand: "Nike",
