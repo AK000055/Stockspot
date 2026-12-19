@@ -1,6 +1,6 @@
-// Fixed mobile bottom tab bar providing quick switching across authenticated admin or reviewer views.
+// Fixed mobile bottom tab bar providing quick switching across authenticated customer, admin, or reviewer views.
 import { NavLink, useMatch } from "react-router-dom";
-import { ClipboardList, Package, Search, ShieldCheck, Store } from "lucide-react";
+import { ClipboardList, Package, Search, ShieldCheck, Store, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function BottomTabs() {
@@ -15,7 +15,12 @@ export default function BottomTabs() {
 
   const tabs = [{ to: "/", label: "Search", icon: Search, end: true }];
 
-  if (user?.role === "platform_reviewer") {
+  if (user?.role === "customer") {
+    tabs.push(
+      { to: "/reservations", label: "Holds", icon: ClipboardList, end: true },
+      { to: "/account", label: "Account", icon: User, end: true }
+    );
+  } else if (user?.role === "platform_reviewer") {
     tabs.push({ to: "/reviewer", label: "Queue", icon: ShieldCheck, end: true });
   } else {
     tabs.push({ to: "/dashboard", label: "Stores", icon: Store, end: true });
@@ -29,7 +34,7 @@ export default function BottomTabs() {
 
   return (
     <nav
-      aria-label="Mobile admin navigation"
+      aria-label="Mobile navigation"
       className="fixed bottom-0 inset-x-0 z-30 border-t border-[#E7E5E4] bg-white sm:hidden dark:border-[#44403C] dark:bg-[#1C1917]"
     >
       <div className="flex items-center justify-around px-2 py-1">

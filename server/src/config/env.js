@@ -4,16 +4,23 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT_ENV_PATH = path.resolve(__dirname, "../../../.env");
 const candidateEnvPaths = [
   path.resolve(process.cwd(), ".env"),
   path.resolve(__dirname, "../../.env"),
-  path.resolve(__dirname, "../../../.env"),
+  ROOT_ENV_PATH,
 ];
 
+const loadedEnvPaths = [];
 for (const envPath of new Set(candidateEnvPaths)) {
   if (fs.existsSync(envPath)) {
     dotenv.config({ path: envPath, quiet: true });
+    loadedEnvPaths.push(envPath);
   }
+}
+
+export function getEnvSourceDescription() {
+  return loadedEnvPaths[0] || ROOT_ENV_PATH;
 }
 
 function parseIntegerEnv(rawEnv, key, defaultValue, { min, max } = {}) {
@@ -79,6 +86,20 @@ export function validateEnv(rawEnv = process.env) {
     );
   }
 
+  const totpEncKey =
+    typeof rawEnv.TOTP_ENC_KEY === "string" ? rawEnv.TOTP_ENC_KEY.trim() : "";
+  const envTarget = getEnvSourceDescription();
+  if (!totpEncKey) {
+    throw new Error(
+      `Missing required environment variable: TOTP_ENC_KEY. Set a 64-character hexadecimal (32-byte) key in ${envTarget}.`
+    );
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(totpEncKey)) {
+    throw new Error(
+      `Invalid environment variable TOTP_ENC_KEY: must be a 64-character hex string (32 bytes) in ${envTarget}.`
+    );
+  }
+
   const bodyLimit = parseStringEnv(rawEnv, "BODY_LIMIT", "100kb");
   if (!/^\d+(b|kb|mb)$/i.test(bodyLimit)) {
     throw new Error(
@@ -91,6 +112,7 @@ export function validateEnv(rawEnv = process.env) {
     PORT: parseIntegerEnv(rawEnv, "PORT", 4000, { min: 1, max: 65535 }),
     MONGODB_URI: mongoUri,
     JWT_SECRET: jwtSecret,
+    TOTP_ENC_KEY: totpEncKey,
     JWT_EXPIRES_IN: parseStringEnv(rawEnv, "JWT_EXPIRES_IN", "24h"),
     BCRYPT_ROUNDS: parseIntegerEnv(rawEnv, "BCRYPT_ROUNDS", 12, { min: 10, max: 31 }),
     EXPIRY_SWEEP_INTERVAL_MS: parseIntegerEnv(
@@ -119,5 +141,19 @@ export function loadEnv(rawEnv = process.env) {
   }
 }
 
-const env = loadEnv();
-export default env;
+let cachedEnv = null;
+if (process.env.NODE_ENV !== "test") {
+  cachedEnv = loadEnv();
+}
+
+export default new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      if (!cachedEnv) {
+        cachedEnv = validateEnv();
+      }
+      return cachedEnv[prop];
+    },
+  }
+);

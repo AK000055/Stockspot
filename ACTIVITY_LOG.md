@@ -35,6 +35,34 @@
 | `930e716` | Step 7 (Block 4) | `test: add client unit, validation, and page render tests` |
 | `5615fe9` | Step 7 polish | `fix: polish mobile navbar wrap, sort select width, and empty holds title` |
 | `85764a7` | Step 7 (Block 5) | `docs: add demo seed script and frontend screenshots` |
+| `bbc7384` | Step 7 fix | `docs: mask access code in hold screenshot and record frontend deviations` |
+| `a3bfaff` | Step 8 (QA fix) | `fix: ensure sign out on protected routes navigates to home` |
+| `6ad65d1` | v2 Spec | `docs: amend spec for location, verification, theme, and admin sign-in` |
+| `93a79f0` | v2 Spec | `docs: record v2 amendments and test ownership` |
+| `dab46f6` | v2 Backend | `feat: add store coordinates and distance search` |
+| `4e1e48f` | v2 Backend | `feat: add store verification workflow and reviewer seed` |
+| `a7e992a` | v2 Frontend | `feat: add theme switcher and redesigned shopper home` |
+| `701a08d` | v2 Frontend | `feat: add location-aware search, directions, and store contact` |
+| `5a0a86d` | v2 Frontend | `feat: add admin sign-in split and verification pages` |
+| `ef243b5` | v2 Tests | `test: add v2 frontend tests` |
+| `451d7a8` | v2 Defect fix | `fix: always return store verification status in search` |
+| `8954a27` | v2 Defect log | `docs: log verification status search defect and fix` |
+| `cb8492e` | v2 Docs | `docs: recapture v2 screenshots from live app` |
+
+## Post-`cb8492e` Working-Tree Contributions (Uncommitted Release Hardening & Reliability)
+
+Logged directly in the current workspace session (`Google Antigravity`, `Gemini 4 Hydrogen`):
+
+- **Customer Authentication & Portal Isolation**: Required `customer` JWT authentication for creating, listing, viewing, and cancelling pickup reservations (`POST /api/reservations`, `GET /api/customers/reservations`, `/login`, `/register`, `/reservations`, `/account`), rejecting anonymous `X-Reservation-Token` access and cross-role reservation calls (`server/src/routes/customerRoutes.js`, `reservationRoutes.js`, `reservationService.js`, `server/src/tests/customerAuth.test.js`, `client/src/tests/v3Features.test.jsx`).
+- **TOTP MFA & Encryption Hardening**: Added AES-256-GCM TOTP secret encryption requiring a dedicated 32-byte (`64` hex characters) `TOTP_ENC_KEY` in all environments (no `JWT_SECRET` fallback), MFA enrollment/challenge/recovery-code flows, and rate limiting (`server/src/services/totpService.js`, `server/src/tests/totp.test.js`).
+- **Reviewer Provisioning & Verification Evidence Hardening**: Added CLI-only `platform_reviewer` provisioning (`server/scripts/provision-reviewer.js`), magic-byte validated private document uploads (`server/src/utils/verificationStorage.js`), store suspension/reinstatement, and review audit history (`server/src/tests/verificationUploads.test.js`).
+- **UI/UX Enhancements**: Added shopper category discovery pills, origin-aware Google Maps `Directions` links, dark/light/system theme refinement, and recaptured all 18 live desktop/mobile screenshots under `docs/screenshots/`.
+- **Startup Orchestration, DB Readiness & API Error Classification**: Added `server/scripts/preflight.js` and `scripts/dev.mjs` so root `npm run dev` validates env configuration + MongoDB replica-set readiness before starting Vite and shuts down Vite automatically on backend crash; configured Vite `/api` proxy `503 SERVICE_UNAVAILABLE` JSON errors; updated `GET /api/health` and `/api/*` readiness guards to return `503 DATABASE_UNAVAILABLE` on lost DB readiness while preserving `500 INTERNAL_ERROR` for genuine unexpected application failures; added distinct frontend error classification and regression suites (`server/src/tests/startupReliability.test.js`, `client/src/tests/apiReliability.test.jsx`).
+
+## Verified AI Tool Attribution (Antigravity & Code0)
+
+- **Google Antigravity (`Gemini 4 Hydrogen` / `gemini-4-hydrogen-xhigh`)**: Verified author of all 36 Git commits (`fb141c4`–`cb8492e`) and all post-`cb8492e` release-hardening, startup reliability, test, screenshot, and documentation updates.
+- **Code0**: Verified across local Git commit history and session transcripts that **0 Code0 commits or Code0 agent logs exist in this repository**; no Code0 activities have been invented.
 
 ## Defect Log
 
@@ -44,3 +72,9 @@
 - **Root cause**: A v1 test (`server/src/tests/search.test.js`) asserted the old search `store` shape without `verificationStatus`, and `server/src/services/searchService.js` gated selecting and returning `store.verificationStatus` behind `hasCoords`.
 - **Fix**: Always select and return `store.verificationStatus` on `GET /api/products/search` regardless of whether `lat` and `lng` are provided, per the v2 amendment. Updated the v1 assertion in `server/src/tests/search.test.js` and added regression tests in `server/src/tests/v2-search-verification.test.js`.
 - **Commit hash**: `451d7a8`
+
+### 2026-12-20 — Vite left active on backend crash, proxy `INTERNAL_ERROR`, and `/api/health` DB status
+
+- **Found by**: Local startup reliability and release-gate verification (`npm run dev` when `TOTP_ENC_KEY` or MongoDB readiness failed).
+- **Root cause**: Root `concurrently` started Vite independently without env/DB preflight, `/api` proxy `ECONNREFUSED` failures rendered as raw `500` mapped to `INTERNAL_ERROR` by `client/src/api/client.js`, and `GET /api/health` returned `500 INTERNAL_ERROR` on disconnected MongoDB instead of `503 DATABASE_UNAVAILABLE`.
+- **Fix**: Added `server/scripts/preflight.js` + `scripts/dev.mjs` orchestrator, `503 SERVICE_UNAVAILABLE` proxy handler in `client/vite.config.js`, distinct `SERVICE_UNAVAILABLE` / `DATABASE_UNAVAILABLE` / `INTERNAL_ERROR` classification in `client/src/api/client.js` & `ErrorState.jsx`, and `503 DATABASE_UNAVAILABLE` readiness handling on `GET /api/health` (`server/src/app.js`) backed by tests in `server/src/tests/health.test.js`, `server/src/tests/startupReliability.test.js`, and `client/src/tests/apiReliability.test.jsx`.

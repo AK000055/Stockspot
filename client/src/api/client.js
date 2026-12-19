@@ -48,9 +48,97 @@ function formatWaitDuration(seconds) {
   return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
+const API_BASE_URL = String(import.meta.env?.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
+function resolveApiUrl(path) {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
+}
+
+function buildUnavailableError() {
+  return new ApiError(
+    503,
+    "SERVICE_UNAVAILABLE",
+    "Backend service is unavailable. Make sure the StockSpot API server is running and try again."
+  );
+}
+
+async function performApiFetch(path, fetchOptions) {
+  try {
+    return await fetch(resolveApiUrl(path), fetchOptions);
+  } catch {
+    throw buildUnavailableError();
+  }
+}
+
+async function parseErrorResponse(
+  response,
+  { attachedBearer = false, defaultMessage = "Request failed" } = {}
+) {
+  let data = null;
+  const contentType = response.headers?.get?.("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  }
+
+  if (response.status >= 500) {
+    const serverCode = data?.error?.code;
+    if (serverCode === "DATABASE_UNAVAILABLE") {
+      throw new ApiError(
+        response.status,
+        "DATABASE_UNAVAILABLE",
+        data.error.message || "Database connection is not ready. Please try again shortly."
+      );
+    }
+
+    if (
+      serverCode === "SERVICE_UNAVAILABLE" ||
+      response.status === 502 ||
+      response.status === 503 ||
+      response.status === 504 ||
+      !serverCode
+    ) {
+      throw new ApiError(
+        response.status,
+        "SERVICE_UNAVAILABLE",
+        data?.error?.message || "Backend service is temporarily unavailable. Please try again."
+      );
+    }
+
+    throw new ApiError(
+      response.status,
+      serverCode || "INTERNAL_ERROR",
+      "Something went wrong. Please try again."
+    );
+  }
+
+  if (response.status === 401 && attachedBearer && typeof unauthorizedHandler === "function") {
+    unauthorizedHandler();
+  }
+
+  const code = data?.error?.code || "REQUEST_ERROR";
+  const details = Array.isArray(data?.error?.details) ? data.error.details : [];
+  let message = data?.error?.message || defaultMessage;
+  let retryAfter = null;
+
+  if (response.status === 429) {
+    retryAfter = parseRetryAfter(response.headers?.get?.("Retry-After"));
+    const waitLabel = formatWaitDuration(retryAfter);
+    message = `Too many attempts. Please wait ${waitLabel} before trying again.`;
+  }
+
+  throw new ApiError(response.status, code, message, details, retryAfter);
+}
+
 export async function apiFetch(
   path,
-  { method = "GET", body, attachAuth = false, reservationToken } = {}
+  { method = "GET", body, attachAuth = false } = {}
 ) {
   const headers = {};
   let attachedBearer = false;
@@ -63,26 +151,23 @@ export async function apiFetch(
     }
   }
 
-  if (typeof reservationToken === "string" && reservationToken.trim()) {
-    headers["X-Reservation-Token"] = reservationToken.trim();
-  }
-
   const fetchOptions = {
     method,
     headers,
   };
 
-  // Omit Content-Type and body when no body is supplied (cancel/pickup require empty requests).
-  if (body !== undefined) {
+  // Omit Content-Type when no body or when sending FormData (browser sets multipart boundary).
+  if (body instanceof FormData) {
+    fetchOptions.body = body;
+  } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     fetchOptions.body = JSON.stringify(body);
   }
 
-  let response;
-  try {
-    response = await fetch(path, fetchOptions);
-  } catch {
-    throw new ApiError(0, "NETWORK_ERROR", "Unable to reach the server. Check your connection.");
+  const response = await performApiFetch(path, fetchOptions);
+
+  if (!response.ok) {
+    await parseErrorResponse(response, { attachedBearer, defaultMessage: "Request failed" });
   }
 
   let data = null;
@@ -95,32 +180,28 @@ export async function apiFetch(
     }
   }
 
-  if (!response.ok) {
-    if (response.status >= 500) {
-      throw new ApiError(
-        response.status,
-        "INTERNAL_ERROR",
-        "Something went wrong. Please try again."
-      );
+  return data;
+}
+
+export async function apiFetchBlob(path, { attachAuth = true } = {}) {
+  const headers = {};
+  let attachedBearer = false;
+  if (attachAuth) {
+    const auth = getStoredAuth();
+    if (auth?.token) {
+      headers.Authorization = `Bearer ${auth.token}`;
+      attachedBearer = true;
     }
-
-    if (response.status === 401 && attachedBearer && typeof unauthorizedHandler === "function") {
-      unauthorizedHandler();
-    }
-
-    const code = data?.error?.code || "REQUEST_ERROR";
-    const details = Array.isArray(data?.error?.details) ? data.error.details : [];
-    let message = data?.error?.message || "Request failed";
-    let retryAfter = null;
-
-    if (response.status === 429) {
-      retryAfter = parseRetryAfter(response.headers?.get?.("Retry-After"));
-      const waitLabel = formatWaitDuration(retryAfter);
-      message = `Too many attempts. Please wait ${waitLabel} before trying again.`;
-    }
-
-    throw new ApiError(response.status, code, message, details, retryAfter);
   }
 
-  return data;
+  const response = await performApiFetch(path, { method: "GET", headers });
+
+  if (!response.ok) {
+    await parseErrorResponse(response, {
+      attachedBearer,
+      defaultMessage: "Could not download document.",
+    });
+  }
+
+  return response.blob();
 }

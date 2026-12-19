@@ -84,7 +84,7 @@ function StockAdjustControl({ product, onUpdated }) {
           aria-label={`Decrease stock for ${product.name} by 1`}
           disabled={busy || Number(product.stock) <= 0}
           onClick={() => applyDelta(-1)}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#44403C]"
         >
           <Minus className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -95,7 +95,7 @@ function StockAdjustControl({ product, onUpdated }) {
           value={deltaInput}
           onChange={(e) => setDeltaInput(e.target.value)}
           disabled={busy}
-          className="w-20 min-h-[44px] rounded-[10px] border border-[#E7E5E4] bg-white px-2 text-center text-[14px] tabular-nums text-[#1C1917]"
+          className="w-20 min-h-[44px] rounded-[10px] border border-[#E7E5E4] bg-white px-2 text-center text-[14px] tabular-nums text-[#1C1917] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4]"
         />
 
         <Button
@@ -113,13 +113,13 @@ function StockAdjustControl({ product, onUpdated }) {
           aria-label={`Increase stock for ${product.name} by 1`}
           disabled={busy}
           onClick={() => applyDelta(1)}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#44403C]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
       {inlineError ? (
-        <p role="alert" className="text-[12px] font-medium text-[#B91C1C]">
+        <p role="alert" className="text-[12px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
           {inlineError}
         </p>
       ) : null}
@@ -369,7 +369,7 @@ export default function InventoryPage() {
           <>
             <Link
               to={`/stores/${storeId}/reservations`}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4] dark:hover:bg-[#292524]"
             >
               <ClipboardList className="h-4 w-4" aria-hidden="true" />
               <span>View reservations</span>
@@ -462,7 +462,7 @@ export default function InventoryPage() {
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr className="border-b border-[#E7E5E4] bg-[#FAFAF7] text-[13px] font-semibold text-[#57534E]">
+                  <tr className="border-b border-[#E7E5E4] bg-[#FAFAF7] text-[13px] font-semibold text-[#57534E] dark:border-[#44403C] dark:bg-[#292524] dark:text-[#A8A29E]">
                     <th className="px-4 py-3">Product</th>
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3">Attributes</th>
@@ -471,14 +471,16 @@ export default function InventoryPage() {
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E7E5E4] text-[14px]">
+                <tbody className="divide-y divide-[#E7E5E4] text-[14px] dark:divide-[#44403C]">
                   {data.items.map((product) => {
                     const attrEntries = Object.entries(product.attributes || {});
                     return (
                       <tr key={product.id} className="align-top">
                         <td className="px-4 py-3.5">
-                          <div className="font-semibold text-[#1C1917]">{product.name}</div>
-                          <div className="text-[13px] text-[#57534E]">
+                          <div className="font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
+                            {product.name}
+                          </div>
+                          <div className="text-[13px] text-[#57534E] dark:text-[#A8A29E]">
                             {product.brand}
                             {product.sku ? ` · SKU ${product.sku}` : ""}
                           </div>
@@ -495,7 +497,7 @@ export default function InventoryPage() {
                                 </Badge>
                               ))
                             ) : (
-                              <span className="text-[#57534E]">—</span>
+                              <span className="text-[#57534E] dark:text-[#A8A29E]">—</span>
                             )}
                           </div>
                         </td>
@@ -545,12 +547,14 @@ export default function InventoryPage() {
                 <Card key={product.id} className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E]">
+                      <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E] dark:text-[#A8A29E]">
                         {product.brand} · {product.category}
                       </p>
-                      <h2 className="text-[17px] font-semibold text-[#1C1917]">{product.name}</h2>
+                      <h2 className="text-[17px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
+                        {product.name}
+                      </h2>
                       {product.sku ? (
-                        <p className="text-[12px] text-[#57534E]">SKU: {product.sku}</p>
+                        <p className="text-[12px] text-[#57534E] dark:text-[#A8A29E]">SKU: {product.sku}</p>
                       ) : null}
                     </div>
                     <StockBadge stock={product.stock} />
@@ -566,7 +570,7 @@ export default function InventoryPage() {
                     </div>
                   ) : null}
 
-                  <div className="border-t border-[#E7E5E4] pt-3 space-y-3">
+                  <div className="border-t border-[#E7E5E4] pt-3 space-y-3 dark:border-[#44403C]">
                     <div className="flex items-center justify-between gap-2">
                       <PriceText value={product.price} className="text-[18px]" />
                       <div className="flex items-center gap-1.5">
@@ -609,7 +613,7 @@ export default function InventoryPage() {
               >
                 Previous
               </Button>
-              <span className="text-[14px] text-[#57534E]">
+              <span className="text-[14px] text-[#57534E] dark:text-[#A8A29E]">
                 Page {data.page} of {data.totalPages}
               </span>
               <Button
@@ -640,7 +644,7 @@ export default function InventoryPage() {
           {formServerError ? (
             <div
               role="alert"
-              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
             >
               {formServerError}
             </div>
@@ -713,9 +717,9 @@ export default function InventoryPage() {
             ) : null}
           </div>
 
-          <div className="space-y-2 rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3">
+          <div className="space-y-2 rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3 dark:border-[#44403C] dark:bg-[#292524]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[#1C1917]">
+              <span className="text-[13px] font-medium text-[#1C1917] dark:text-[#F5F5F4]">
                 Variant attributes ({form.attributeRows.length}/20)
               </span>
               <Button
@@ -765,7 +769,7 @@ export default function InventoryPage() {
             ))}
 
             {fieldErrors.attributes ? (
-              <p role="alert" className="text-[13px] font-medium text-[#B91C1C]">
+              <p role="alert" className="text-[13px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
                 {fieldErrors.attributes}
               </p>
             ) : null}
@@ -801,7 +805,7 @@ export default function InventoryPage() {
           {deleteError ? (
             <div
               role="alert"
-              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
             >
               {deleteError}
             </div>

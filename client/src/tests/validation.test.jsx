@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../context/AuthContext.jsx";
-import { getHoldToken, setStoredAuth } from "../lib/storage.js";
+import { setStoredAuth } from "../lib/storage.js";
 import InventoryPage from "../pages/InventoryPage.jsx";
 import SearchPage from "../pages/SearchPage.jsx";
 import SignupPage from "../pages/SignupPage.jsx";
@@ -38,6 +38,10 @@ const SAMPLE_PRODUCT = {
 
 describe("Client form validation and request allowlists", () => {
   it("validates phone length and quantity bounds in the Reserve sheet before submitting", async () => {
+    setStoredAuth({
+      token: "cust.jwt.token",
+      user: { id: "c1", name: "", email: "aarav@example.com", role: "customer" },
+    });
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       if (String(url).startsWith("/api/products/search")) {
@@ -54,11 +58,11 @@ describe("Client form validation and request allowlists", () => {
           id: "65f1a2b3c4d5e6f7a8b9c0f9",
           productId: SAMPLE_PRODUCT.id,
           storeId: SAMPLE_PRODUCT.storeId,
+          customerId: "c1",
           shopperName: "Aarav Mehta",
           shopperPhone: "9876543210",
           quantity: 2,
           status: "active",
-          reservationToken: "tok_98765432109876543210987654321098",
         });
       }
       return jsonResponse(404, { error: { code: "NOT_FOUND", message: "Not found" } });
@@ -99,12 +103,13 @@ describe("Client form validation and request allowlists", () => {
     await user.click(screen.getByRole("button", { name: /Confirm 30-min hold/i }));
 
     expect(await screen.findByText("Hold confirmation target")).toBeInTheDocument();
-    expect(getHoldToken("65f1a2b3c4d5e6f7a8b9c0f9")).toBe(
-      "tok_98765432109876543210987654321098"
-    );
   });
 
   it("shows Only N left and refreshes search results when reservation hits 409", async () => {
+    setStoredAuth({
+      token: "cust.jwt.token",
+      user: { id: "c1", name: "", email: "aarav@example.com", role: "customer" },
+    });
     const user = userEvent.setup();
     let searchCount = 0;
 

@@ -9,7 +9,7 @@ import { THEME_STORAGE_KEY, ThemeProvider } from "../context/ThemeContext.jsx";
 import { getPostLoginPath, getRoleHomePath } from "../lib/authRouting.js";
 import { buildGoogleMapsDirectionsUrl, buildTelHref } from "../lib/maps.js";
 import { serializeSearchParams } from "../lib/query.js";
-import { setHoldToken, setStoredAuth } from "../lib/storage.js";
+import { setStoredAuth } from "../lib/storage.js";
 import DashboardPage from "../pages/DashboardPage.jsx";
 import ReviewerQueuePage from "../pages/ReviewerQueuePage.jsx";
 import SearchPage from "../pages/SearchPage.jsx";
@@ -309,7 +309,10 @@ describe("v2 shopper search location, geolocation fallback, and hold store conta
 
   it("renders Hold page store contact and Call/Directions links without fetching /api/stores/:id", async () => {
     const resId = "65f1a2b3c4d5e6f7a8b9c0d3";
-    setHoldToken(resId, "tok_abcdef1234567890_secret_123456789");
+    setStoredAuth({
+      token: "cust.jwt.token",
+      user: { id: "c1", name: "Aarav", email: "aarav@example.com", role: "customer" },
+    });
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       if (url === `/api/reservations/${resId}`) {

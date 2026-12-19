@@ -59,17 +59,6 @@ async function createStoreAndProduct(token, stock = 1) {
   return { store: storeRes.body, product: prodRes.body };
 }
 
-async function createHold(productId, quantity = 1) {
-  const res = await request(app).post("/api/reservations").send({
-    productId,
-    shopperName: "Rohan Mehta",
-    shopperPhone: "9123456789",
-    quantity,
-  });
-  expect(res.status).toBe(201);
-  return res.body;
-}
-
 describe("Reservation expiry release and background sweep", () => {
   beforeAll(async () => {
     await connectTestDB(TEST_MONGODB_URI);
@@ -102,13 +91,34 @@ describe("Reservation expiry release and background sweep", () => {
     await mongoose.connection.close();
   });
 
+  async function createCustomerHold(productId, quantity, email = "exp-cust@example.com") {
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "Expiry Shopper",
+      email,
+      password: "Password123!",
+    });
+    expect(custRes.status).toBe(201);
+
+    const holdRes = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${custRes.body.token}`)
+      .send({
+        productId,
+        shopperName: "Expiry Shopper",
+        shopperPhone: "9123456789",
+        quantity,
+      });
+    expect(holdRes.status).toBe(201);
+    return { ...holdRes.body, customerToken: custRes.body.token };
+  }
+
   it("TC-6: read-time expiry release on GET /api/products/search restores stock and marks reservation expired", async () => {
     const T = Date.UTC(2026, 11, 18, 10, 0, 0);
     setClockForTests(() => T);
 
     const owner = await signupAdmin("tc6@example.com");
     const { product } = await createStoreAndProduct(owner.token, 1);
-    const hold = await createHold(product.id, 1);
+    const hold = await createCustomerHold(product.id, 1, "tc6-cust@example.com");
 
     expect((await Product.findById(product.id)).stock).toBe(0);
 
@@ -133,7 +143,7 @@ describe("Reservation expiry release and background sweep", () => {
 
     const owner = await signupAdmin("tc7@example.com");
     const { product } = await createStoreAndProduct(owner.token, 2);
-    await createHold(product.id, 2);
+    await createCustomerHold(product.id, 2, "tc7-cust@example.com");
     expect((await Product.findById(product.id)).stock).toBe(0);
 
     setClockForTests(() => T + THIRTY_ONE_MINUTES_MS);
@@ -153,7 +163,7 @@ describe("Reservation expiry release and background sweep", () => {
 
     const owner = await signupAdmin("tc8@example.com");
     const { product } = await createStoreAndProduct(owner.token, 1);
-    const hold = await createHold(product.id, 1);
+    const hold = await createCustomerHold(product.id, 1, "tc8-cust@example.com");
     expect((await Product.findById(product.id)).stock).toBe(0);
 
     setClockForTests(() => T + THIRTY_ONE_MINUTES_MS);
@@ -220,9 +230,31 @@ describe("Reservation expiry release and background sweep", () => {
     const owner = await signupAdmin("tc10@example.com");
     const { product } = await createStoreAndProduct(owner.token, 3);
 
-    const hPickup = await createHold(product.id, 1);
-    const hCancel = await createHold(product.id, 1);
-    const hGet = await createHold(product.id, 1);
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "TC10 Shopper",
+      email: "tc10-cust@example.com",
+      password: "Password123!",
+    });
+    expect(custRes.status).toBe(201);
+    const custToken = custRes.body.token;
+
+    const createOneHold = async () => {
+      const r = await request(app)
+        .post("/api/reservations")
+        .set("Authorization", `Bearer ${custToken}`)
+        .send({
+          productId: product.id,
+          shopperName: "TC10 Shopper",
+          shopperPhone: "9123456789",
+          quantity: 1,
+        });
+      expect(r.status).toBe(201);
+      return r.body;
+    };
+
+    const hPickup = await createOneHold();
+    const hCancel = await createOneHold();
+    const hGet = await createOneHold();
     expect((await Product.findById(product.id)).stock).toBe(0);
 
     setClockForTests(() => T + THIRTY_ONE_MINUTES_MS);
@@ -237,14 +269,14 @@ describe("Reservation expiry release and background sweep", () => {
     // 2. Cancel on expired hold -> 409, restores 1 unit
     const cancelRes = await request(app)
       .patch(`/api/reservations/${hCancel.id}/cancel`)
-      .set("X-Reservation-Token", hCancel.reservationToken);
+      .set("Authorization", `Bearer ${custToken}`);
     expect(cancelRes.status).toBe(409);
     expect((await Product.findById(product.id)).stock).toBe(2);
 
     // 3. GET on expired hold -> 200 with status expired, restores 1 unit
     const getRes = await request(app)
       .get(`/api/reservations/${hGet.id}`)
-      .set("X-Reservation-Token", hGet.reservationToken);
+      .set("Authorization", `Bearer ${custToken}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.status).toBe("expired");
     expect(getRes.body.expiredAt).toBeTruthy();
@@ -264,7 +296,7 @@ describe("Reservation expiry release and background sweep", () => {
 
     const owner = await signupAdmin("del-exp@example.com");
     const { product } = await createStoreAndProduct(owner.token, 2);
-    const hold = await createHold(product.id, 1);
+    const hold = await createCustomerHold(product.id, 1, "del-exp-cust@example.com");
 
     const blocked = await request(app)
       .delete(`/api/products/${product.id}`)
@@ -287,8 +319,8 @@ describe("Reservation expiry release and background sweep", () => {
 
     const owner = await signupAdmin("sweep-race@example.com");
     const { product } = await createStoreAndProduct(owner.token, 5);
-    await createHold(product.id, 2);
-    await createHold(product.id, 3);
+    await createCustomerHold(product.id, 2, "sweep-cust1@example.com");
+    await createCustomerHold(product.id, 3, "sweep-cust2@example.com");
     expect((await Product.findById(product.id)).stock).toBe(0);
 
     setClockForTests(() => T + THIRTY_ONE_MINUTES_MS);

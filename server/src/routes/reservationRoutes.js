@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, requireRole } from "../middleware/auth.js";
 import {
   validateBody,
   validateEmptyBody,
@@ -48,10 +48,15 @@ export function createReservationRouter() {
 
   router.post(
     "/",
+    requireAuth,
+    requireRole("customer"),
     validateBody(createReservationSchema),
     async (req, res, next) => {
       try {
-        const reservation = await createReservation(req.body);
+        const reservation = await createReservation({
+          ...req.body,
+          customerId: req.user.id,
+        });
         return res.status(201).json(reservation);
       } catch (err) {
         return next(err);
@@ -61,12 +66,13 @@ export function createReservationRouter() {
 
   router.get(
     "/:reservationId",
+    requireAuth,
     validateObjectId("reservationId"),
     async (req, res, next) => {
       try {
         const reservation = await getReservationForRequest(
           req.params.reservationId,
-          req
+          req.user
         );
         return res.status(200).json(reservation);
       } catch (err) {
@@ -77,11 +83,12 @@ export function createReservationRouter() {
 
   router.patch(
     "/:reservationId/cancel",
+    requireAuth,
     validateObjectId("reservationId"),
     validateEmptyBody,
     async (req, res, next) => {
       try {
-        const reservation = await cancelReservation(req.params.reservationId, req);
+        const reservation = await cancelReservation(req.params.reservationId, req.user);
         return res.status(200).json(reservation);
       } catch (err) {
         return next(err);
@@ -92,6 +99,7 @@ export function createReservationRouter() {
   router.patch(
     "/:reservationId/pickup",
     requireAuth,
+    requireRole("store_admin"),
     validateObjectId("reservationId"),
     validateEmptyBody,
     async (req, res, next) => {

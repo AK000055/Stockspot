@@ -1,5 +1,12 @@
 node_modules/
 .env
+.env.*
+!.env.example
+!server/.env.test.example
+!client/.env.example
+dist/
 client/dist/
 server/coverage/
+uploads/
+server/uploads/
 *.log

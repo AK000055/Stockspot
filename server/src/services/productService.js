@@ -122,10 +122,10 @@ export async function getPublicProductById({ productId }) {
   }
 
   const store = await Store.findById(product.storeId)
-    .select("name city pinCode mallName address phone")
+    .select("name city pinCode mallName address phone verificationStatus")
     .lean();
 
-  if (!store) {
+  if (!store || store.verificationStatus === "suspended") {
     throw new AppError(404, "NOT_FOUND", "Product not found");
   }
 

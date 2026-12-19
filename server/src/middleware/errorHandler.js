@@ -64,6 +64,16 @@ export function errorHandler(err, _req, res, _next) {
     return res.status(err.statusCode).json({ error: payload });
   }
 
+  if (err?.name === "CastError") {
+    return res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Validation failed",
+        details: err.path ? [{ field: String(err.path), message: "Invalid value" }] : [],
+      },
+    });
+  }
+
   if (err?.name === "ValidationError") {
     const details = Object.entries(err.errors || {}).map(([field, fieldErr]) => ({
       field,

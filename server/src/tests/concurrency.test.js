@@ -92,6 +92,14 @@ describe("Concurrency invariants", () => {
 
   it("Product DELETE and POST /api/reservations racing never leave an active reservation referencing a deleted product", async () => {
     const owner = await signupAdmin("del-vs-res@example.com");
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "Race Shopper",
+      email: "race-cust@example.com",
+      password: "Password123!",
+    });
+    expect(custRes.status).toBe(201);
+    const customerToken = custRes.body.token;
+
     let deleteWonCount = 0;
     let reservationWonCount = 0;
 
@@ -102,12 +110,15 @@ describe("Concurrency invariants", () => {
         request(app)
           .delete(`/api/products/${product.id}`)
           .set("Authorization", `Bearer ${owner.token}`),
-        request(app).post("/api/reservations").send({
-          productId: product.id,
-          shopperName: "Rohan Mehta",
-          shopperPhone: "9123456789",
-          quantity: 1,
-        }),
+        request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customerToken}`)
+          .send({
+            productId: product.id,
+            shopperName: "Rohan Mehta",
+            shopperPhone: "9123456789",
+            quantity: 1,
+          }),
       ]);
 
       const dbProduct = await Product.findById(product.id).lean();
@@ -149,13 +160,23 @@ describe("Concurrency invariants", () => {
 
     const owner = await signupAdmin("exp-vs-cancel@example.com");
     const { product } = await createStoreAndProduct(owner.token, 4);
-
-    const reserveRes = await request(app).post("/api/reservations").send({
-      productId: product.id,
-      shopperName: "Rohan Mehta",
-      shopperPhone: "9123456789",
-      quantity: 3,
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "Race Shopper Two",
+      email: "exp-cancel-cust@example.com",
+      password: "Password123!",
     });
+    expect(custRes.status).toBe(201);
+    const customerToken = custRes.body.token;
+
+    const reserveRes = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({
+        productId: product.id,
+        shopperName: "Rohan Mehta",
+        shopperPhone: "9123456789",
+        quantity: 3,
+      });
     expect(reserveRes.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(1);
 
@@ -165,7 +186,7 @@ describe("Concurrency invariants", () => {
       runExpirySweepOnce(100),
       request(app)
         .patch(`/api/reservations/${reserveRes.body.id}/cancel`)
-        .set("X-Reservation-Token", reserveRes.body.reservationToken),
+        .set("Authorization", `Bearer ${customerToken}`),
     ]);
 
     expect(cancelRes.status).toBe(409);
@@ -185,12 +206,22 @@ describe("Concurrency invariants", () => {
     expect(delRes.body).toEqual({ deleted: true, id: product.id });
     expect(await Product.findById(product.id)).toBeNull();
 
-    const reserveRes = await request(app).post("/api/reservations").send({
-      productId: product.id,
-      shopperName: "Rohan Mehta",
-      shopperPhone: "9123456789",
-      quantity: 1,
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "Race Shopper Three",
+      email: "del-first-cust@example.com",
+      password: "Password123!",
     });
+    expect(custRes.status).toBe(201);
+
+    const reserveRes = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${custRes.body.token}`)
+      .send({
+        productId: product.id,
+        shopperName: "Rohan Mehta",
+        shopperPhone: "9123456789",
+        quantity: 1,
+      });
     expect(reserveRes.status).toBe(404);
     expect(reserveRes.body.error.code).toBe("NOT_FOUND");
 
@@ -205,12 +236,23 @@ describe("Concurrency invariants", () => {
     const owner = await signupAdmin("hold-blocks-delete@example.com");
     const { product } = await createStoreAndProduct(owner.token, 2);
 
-    const reserveRes = await request(app).post("/api/reservations").send({
-      productId: product.id,
-      shopperName: "Rohan Mehta",
-      shopperPhone: "9123456789",
-      quantity: 1,
+    const custRes = await request(app).post("/api/auth/customer/signup").send({
+      name: "Race Shopper Four",
+      email: "hold-del-cust@example.com",
+      password: "Password123!",
     });
+    expect(custRes.status).toBe(201);
+    const customerToken = custRes.body.token;
+
+    const reserveRes = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${customerToken}`)
+      .send({
+        productId: product.id,
+        shopperName: "Rohan Mehta",
+        shopperPhone: "9123456789",
+        quantity: 1,
+      });
     expect(reserveRes.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(1);
 
@@ -228,7 +270,7 @@ describe("Concurrency invariants", () => {
 
     const cancelRes = await request(app)
       .patch(`/api/reservations/${reserveRes.body.id}/cancel`)
-      .set("X-Reservation-Token", reserveRes.body.reservationToken);
+      .set("Authorization", `Bearer ${customerToken}`);
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.status).toBe("cancelled");
     expect((await Product.findById(product.id)).stock).toBe(2);

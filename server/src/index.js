@@ -47,6 +47,10 @@ async function start() {
     server = app.listen(env.PORT, () => {
       console.log(`StockSpot server listening on port ${env.PORT}`);
     });
+    server.on("error", (err) => {
+      console.error(`Failed to bind HTTP server on port ${env.PORT}: ${err.message}`);
+      process.exit(1);
+    });
   } catch (err) {
     console.error("Failed to start StockSpot server:", err.message);
     process.exit(1);

@@ -1,6 +1,6 @@
 // Shopper product search page with allowlisted filters, staggered result grid, and Reserve sheet.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   Crosshair,
@@ -20,7 +20,7 @@ import {
   DEFAULT_SEARCH_RADIUS_KM,
   SEARCH_RADIUS_OPTIONS,
 } from "../lib/query.js";
-import { setHoldToken } from "../lib/storage.js";
+import { useAuth } from "../context/AuthContext.jsx";
 import Badge from "../components/Badge.jsx";
 import BottomSheet from "../components/BottomSheet.jsx";
 import Button from "../components/Button.jsx";
@@ -73,8 +73,18 @@ function validateSearchDraft(draft) {
   return "";
 }
 
+const CATEGORY_DISCOVERY_ITEMS = [
+  { label: "All categories", value: "" },
+  { label: "Shoes", value: "shoes" },
+  { label: "Watches", value: "watches" },
+  { label: "Clothing", value: "clothing" },
+  { label: "Luggage", value: "luggage" },
+];
+
 export default function SearchPage() {
   const navigate = useNavigate();
+  const { isAuthenticated, user } = useAuth();
+  const isCustomer = isAuthenticated && user?.role === "customer";
   const shouldReduceMotion = useReducedMotion();
 
   const [draft, setDraft] = useState(INITIAL_FILTERS);
@@ -266,7 +276,7 @@ export default function SearchPage() {
 
   function openReserveSheet(item) {
     setReserveItem(item);
-    setShopperName("");
+    setShopperName(isCustomer && user?.name ? user.name : "");
     setShopperPhone("");
     setQuantity(1);
     setReserveErrors({});
@@ -312,10 +322,6 @@ export default function SearchPage() {
         shopperPhone: trimmedPhone,
         quantity: parsedQty,
       });
-
-      if (created?.id && created?.reservationToken) {
-        setHoldToken(created.id, created.reservationToken);
-      }
 
       toast.success("Hold created for 30 minutes");
       setReserveItem(null);
@@ -370,6 +376,21 @@ export default function SearchPage() {
     return count;
   }, [applied]);
 
+  const discoveredStores = useMemo(() => {
+    const byId = new Map();
+    for (const item of results.items || []) {
+      if (!item?.store?.id || byId.has(item.store.id)) continue;
+      byId.set(item.store.id, {
+        ...item.store,
+        distanceKm:
+          typeof item.distanceKm === "number" && Number.isFinite(item.distanceKm)
+            ? item.distanceKm
+            : undefined,
+      });
+    }
+    return [...byId.values()].slice(0, 6);
+  }, [results.items]);
+
   const pageNumbers = useMemo(() => {
     const total = results.totalPages || 0;
     const current = results.page || 1;
@@ -395,8 +416,37 @@ export default function SearchPage() {
           </h1>
           <p className="text-[15px] leading-relaxed text-[#57534E] dark:text-[#D6D3D1]">
             Search real-time local inventory across shoes, watches, clothing, luggage, and more.
-            Hold what is on the shelf for 30 minutes—free and without an account.
+            Hold what is on the shelf for 30 minutes—free and ready for pickup.
           </p>
+          <div
+            role="group"
+            aria-label="Category discovery"
+            className="flex flex-wrap gap-2 pt-2"
+          >
+            {CATEGORY_DISCOVERY_ITEMS.map((cat) => {
+              const selected = (applied.category || "").toLowerCase() === cat.value;
+              return (
+                <button
+                  key={cat.label}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    const nextDraft = { ...draft, category: cat.value, page: 1 };
+                    setDraft(nextDraft);
+                    setFilterValidationError("");
+                    setApplied(nextDraft);
+                  }}
+                  className={`min-h-[38px] rounded-[999px] px-3.5 text-[13px] font-medium transition-colors cursor-pointer ${
+                    selected
+                      ? "bg-[#0F766E] text-white shadow-xs"
+                      : "border border-[#E7E5E4] bg-white/90 text-[#1C1917] hover:bg-white dark:border-[#44403C] dark:bg-[#1C1917]/90 dark:text-[#F5F5F4] dark:hover:bg-[#292524]"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
@@ -748,6 +798,64 @@ export default function SearchPage() {
         />
       ) : null}
 
+      {!loading && !loadError && discoveredStores.length > 0 ? (
+        <section aria-label="Participating nearby stores" className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[14px] font-semibold uppercase tracking-wide text-[#57534E] dark:text-[#A8A29E]">
+              Stores with matching stock
+            </h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {discoveredStores.map((store) => (
+              <div
+                key={store.id}
+                className="min-w-[230px] max-w-[280px] shrink-0 rounded-[12px] border border-[#E7E5E4] bg-white p-3 text-[13px] shadow-2xs dark:border-[#44403C] dark:bg-[#1C1917]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-semibold text-[#1C1917] truncate dark:text-[#F5F5F4]">
+                    {store.name}
+                  </p>
+                  {typeof store.distanceKm === "number" ? (
+                    <span className="shrink-0 text-[12px] font-medium text-[#0F766E] dark:text-[#5EEAD4]">
+                      {store.distanceKm.toFixed(1)} km
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 text-[12px] text-[#57534E] truncate dark:text-[#A8A29E]">
+                  {store.address} · {store.city} ({store.pinCode})
+                </p>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextDraft = {
+                        ...draft,
+                        city: store.city || "",
+                        pinCode: store.pinCode || "",
+                        page: 1,
+                      };
+                      setDraft(nextDraft);
+                      setApplied(nextDraft);
+                    }}
+                    className="text-[12px] font-medium text-[#1C1917] hover:text-[#0F766E] cursor-pointer dark:text-[#D6D3D1] dark:hover:text-[#5EEAD4]"
+                  >
+                    Filter this area
+                  </button>
+                  <a
+                    href={buildGoogleMapsDirectionsUrl(store, userLocation)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[12px] font-medium text-[#0F766E] hover:underline dark:text-[#5EEAD4]"
+                  >
+                    Directions
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {!loading && !loadError && results.items.length > 0 ? (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -839,7 +947,7 @@ export default function SearchPage() {
                         </Button>
                         {item.store ? (
                           <a
-                            href={buildGoogleMapsDirectionsUrl(item.store)}
+                            href={buildGoogleMapsDirectionsUrl(item.store, userLocation)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] border border-[#E7E5E4] bg-white px-3 text-[13px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36]"
@@ -913,6 +1021,53 @@ export default function SearchPage() {
         description="Free 30-minute store pickup hold. Pay when you collect in store."
       >
         {reserveItem ? (
+          !isCustomer ? (
+            <div className="space-y-4">
+              <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3.5 space-y-1.5 dark:border-[#44403C] dark:bg-[#0C0A09]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[14px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
+                    {reserveItem.brand} · {reserveItem.name}
+                  </span>
+                  <PriceText value={reserveItem.price} />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[13px] text-[#57534E] dark:text-[#A8A29E]">
+                  <span>{reserveItem.store?.name}</span>
+                  <StockBadge stock={reserveItem.stock} />
+                </div>
+              </div>
+
+              <div className="rounded-[10px] border border-[#E7E5E4] bg-white p-4 space-y-2 dark:border-[#44403C] dark:bg-[#1C1917]">
+                <h3 className="text-[15px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
+                  {isAuthenticated ? "Customer account required" : "Sign in to reserve this item"}
+                </h3>
+                <p className="text-[14px] text-[#57534E] dark:text-[#A8A29E]">
+                  {isAuthenticated
+                    ? "Pickup reservations require a customer account. Sign in with a customer account to reserve stock."
+                    : "Shopper reservations require a customer account so your holds stay linked to your reservation history."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <Button type="button" variant="secondary" onClick={() => setReserveItem(null)}>
+                  Close
+                </Button>
+                <Link
+                  to="/register"
+                  onClick={() => setReserveItem(null)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36]"
+                >
+                  Create account
+                </Link>
+                <Link
+                  to="/login"
+                  onClick={() => setReserveItem(null)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] bg-[#0F766E] px-4 text-[14px] font-medium text-white hover:bg-[#0D5D57]"
+                >
+                  Customer sign-in
+                </Link>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={handleSubmitReserve} noValidate className="space-y-4">
             <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3.5 space-y-1.5 dark:border-[#44403C] dark:bg-[#0C0A09]">
               <div className="flex items-center justify-between gap-2">
@@ -994,6 +1149,7 @@ export default function SearchPage() {
               </Button>
             </div>
           </form>
+          )
         ) : null}
       </BottomSheet>
     </div>

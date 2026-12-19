@@ -1,5 +1,4 @@
 const AUTH_STORAGE_KEY = "stockspot.auth";
-const HOLD_TOKEN_PREFIX = "stockspot.hold.";
 
 export function getStoredAuth() {
   try {
@@ -36,25 +35,4 @@ export function setStoredAuth(auth) {
 
 export function clearStoredAuth() {
   window.localStorage.removeItem(AUTH_STORAGE_KEY);
-}
-
-export function getHoldToken(reservationId) {
-  if (!reservationId || typeof reservationId !== "string") {
-    return null;
-  }
-  return window.sessionStorage.getItem(`${HOLD_TOKEN_PREFIX}${reservationId}`);
-}
-
-export function setHoldToken(reservationId, token) {
-  if (!reservationId || typeof reservationId !== "string" || typeof token !== "string" || !token) {
-    return;
-  }
-  window.sessionStorage.setItem(`${HOLD_TOKEN_PREFIX}${reservationId}`, token);
-}
-
-export function removeHoldToken(reservationId) {
-  if (!reservationId || typeof reservationId !== "string") {
-    return;
-  }
-  window.sessionStorage.removeItem(`${HOLD_TOKEN_PREFIX}${reservationId}`);
 }

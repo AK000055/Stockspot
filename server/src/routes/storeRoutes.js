@@ -13,7 +13,9 @@ import {
   updateStore,
   deleteStore,
   requestStoreVerification,
+  getStoreVerificationDocument,
 } from "../services/storeService.js";
+import { parseOptionalVerificationMultipart } from "../utils/verificationStorage.js";
 import { createProduct, listStoreProducts } from "../services/productService.js";
 import { listStoreReservations } from "../services/reservationService.js";
 import { releaseExpiredReservations } from "../services/expiryService.js";
@@ -28,6 +30,10 @@ const STORE_FORBIDDEN_FIELDS = {
   verifiedAt: "verifiedAt is managed by the server",
   verificationRequestedAt: "verificationRequestedAt is managed by the server",
   rejectionReason: "rejectionReason is managed by the server",
+  suspendedAt: "suspendedAt is managed by the server",
+  suspendedReason: "suspendedReason is managed by the server",
+  verificationDocuments: "verificationDocuments is managed by the server",
+  verificationHistory: "verificationHistory is managed by the server",
   location: "Send latitude and longitude instead of raw location",
 };
 
@@ -126,6 +132,25 @@ const listStoreReservationsQuerySchema = {
   limit: { type: "integer", min: 1, max: 100, default: 20 },
 };
 
+function normalizeVerificationMultipartBody(req, _res, next) {
+  if (!req.is("multipart/form-data")) {
+    return next();
+  }
+  const normalized = { ...(req.body || {}) };
+  if (typeof normalized.declaration === "string") {
+    if (normalized.declaration.trim().toLowerCase() === "true") {
+      normalized.declaration = true;
+    } else if (normalized.declaration.trim().toLowerCase() === "false") {
+      normalized.declaration = false;
+    }
+  }
+  if (normalized.gstin === "") {
+    delete normalized.gstin;
+  }
+  req.body = normalized;
+  return next();
+}
+
 export function createStoreRouter() {
   const router = Router();
 
@@ -150,7 +175,7 @@ export function createStoreRouter() {
     }
   );
 
-  router.get("/", requireAuth, async (req, res, next) => {
+  router.get("/", requireAuth, requireRole("store_admin"), async (req, res, next) => {
     try {
       const stores = await listStoresByOwner({ userId: req.user.id });
       return res.status(200).json(stores);
@@ -164,13 +189,17 @@ export function createStoreRouter() {
     "/:storeId/verification-request",
     requireAuth,
     validateObjectId("storeId"),
+    parseOptionalVerificationMultipart,
+    normalizeVerificationMultipartBody,
     validateBody(verificationRequestSchema),
     requireStoreOwner("storeId"),
     async (req, res, next) => {
       try {
         const updated = await requestStoreVerification({
           storeId: req.params.storeId,
+          actorId: req.user.id,
           gstin: req.body.gstin,
+          files: Array.isArray(req.files) ? req.files : [],
         });
         return res.status(200).json(updated);
       } catch (err) {
@@ -180,8 +209,32 @@ export function createStoreRouter() {
   );
 
   router.get(
+    "/:storeId/verification-documents/:docId",
+    requireAuth,
+    validateObjectId("storeId"),
+    requireStoreOwner("storeId"),
+    async (req, res, next) => {
+      try {
+        const doc = await getStoreVerificationDocument({
+          storeId: req.params.storeId,
+          docId: req.params.docId,
+        });
+        res.setHeader("Content-Type", doc.mimeType);
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${doc.originalName.replace(/"/g, "")}"`
+        );
+        return res.sendFile(doc.filePath);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.get(
     "/:storeId/reservations",
     requireAuth,
+    requireRole("store_admin"),
     validateObjectId("storeId"),
     validateQuery(listStoreReservationsQuerySchema),
     async (req, res, next) => {

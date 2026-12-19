@@ -1,5 +1,5 @@
 // Shared store verification status pill meeting WCAG AA contrast in light and dark themes.
-import { AlertTriangle, Clock, ShieldCheck, ShieldOff } from "lucide-react";
+import { AlertTriangle, Ban, Clock, ShieldCheck, ShieldOff } from "lucide-react";
 
 const ADMIN_MAP = {
   verified: {
@@ -19,6 +19,12 @@ const ADMIN_MAP = {
     icon: AlertTriangle,
     className:
       "bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA] dark:bg-[#450A0A] dark:text-[#FECACA] dark:border-[#991B1B]",
+  },
+  suspended: {
+    label: "Suspended",
+    icon: Ban,
+    className:
+      "bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5] dark:bg-[#450A0A] dark:text-[#FECACA] dark:border-[#B91C1C]",
   },
   unverified: {
     label: "Not verified",

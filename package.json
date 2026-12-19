@@ -2,12 +2,22 @@
   "name": "stockspot",
   "private": true,
   "scripts": {
-    "dev": "concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "test": "vitest run --passWithNoTests --no-file-parallelism",
-    "lint": "node -e \"process.exit(0)\""
+    "dev": "node scripts/dev.mjs",
+    "preflight": "npm --prefix server run preflight",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "test:server": "npm --prefix server test",
+    "test:client": "npm --prefix client test",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "concurrently": "^10.1.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
     "vitest": "^5.1.2"
   }
 }

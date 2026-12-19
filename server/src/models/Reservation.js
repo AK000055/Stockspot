@@ -42,6 +42,11 @@ const reservationSchema = new mongoose.Schema(
       required: true,
       ref: "Store",
     },
+    customerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     shopperName: {
       type: String,
       required: true,
@@ -74,9 +79,17 @@ const reservationSchema = new mongoose.Schema(
     },
     tokenHash: {
       type: String,
-      required: true,
+      required: false,
+      default: null,
+      select: false,
       trim: true,
-      match: [/^[0-9a-f]{64}$/, "tokenHash must be a 64-character lowercase hex SHA-256 digest"],
+      validate: {
+        validator(value) {
+          if (value === null || value === undefined) return true;
+          return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+        },
+        message: "tokenHash must be a 64-character lowercase hex SHA-256 digest when present",
+      },
     },
     productSnapshot: {
       type: productSnapshotSchema,
@@ -142,6 +155,7 @@ reservationSchema.pre("validate", function setReservationTimestamps() {
 reservationSchema.index({ status: 1, expiresAt: 1 });
 reservationSchema.index({ storeId: 1, status: 1, createdAt: -1 });
 reservationSchema.index({ productId: 1, status: 1 });
+reservationSchema.index({ customerId: 1, createdAt: -1 });
 
 const Reservation = mongoose.model("Reservation", reservationSchema);
 export default Reservation;

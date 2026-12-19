@@ -114,18 +114,36 @@ describe("Reservations, atomic stock, and token auth", () => {
     await mongoose.connection.close();
   });
 
-  it("TC-1: two concurrent reservations for last unit result in one 201 with token, one 409, stock 0, and one Reservation", async () => {
+  async function signupCustomer(name, email) {
+    const res = await request(app).post("/api/auth/customer/signup").send({
+      name,
+      email,
+      password: "StrongPassword123",
+    });
+    expect(res.status).toBe(201);
+    return { token: res.body.token, user: res.body.user };
+  }
+
+  it("TC-1: two concurrent customer reservations for last unit result in one 201 and one 409, stock 0, and one Reservation", async () => {
     const owner = await signupAdmin("Owner", "tc1@example.com");
+    const customer = await signupCustomer("Shopper TC1", "tc1-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 1);
 
     const [r1, r2] = await Promise.all([
-      request(app).post("/api/reservations").send(reservationPayload(product.id, { quantity: 1 })),
-      request(app).post("/api/reservations").send(reservationPayload(product.id, { quantity: 1 })),
+      request(app)
+        .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
+        .send(reservationPayload(product.id, { quantity: 1 })),
+      request(app)
+        .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
+        .send(reservationPayload(product.id, { quantity: 1 })),
     ]);
 
     const sorted = [r1, r2].sort((a, b) => a.status - b.status);
     expect(sorted[0].status).toBe(201);
-    expect(typeof sorted[0].body.reservationToken).toBe("string");
+    expect(sorted[0].body.customerId).toBe(customer.user.id);
+    expect(sorted[0].body.reservationToken).toBeUndefined();
     expect(sorted[1].status).toBe(409);
     expect(sorted[1].body.error.code).toBe("CONFLICT");
 
@@ -137,10 +155,14 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("TC-2: concurrent reservation of 2 and stock delta -1 on stock 2 allows only one to succeed and keeps stock >= 0", async () => {
     const owner = await signupAdmin("Owner", "tc2@example.com");
+    const customer = await signupCustomer("Shopper TC2", "tc2-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 2);
 
     const [reserveRes, stockRes] = await Promise.all([
-      request(app).post("/api/reservations").send(reservationPayload(product.id, { quantity: 2 })),
+      request(app)
+        .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
+        .send(reservationPayload(product.id, { quantity: 2 })),
       request(app)
         .patch(`/api/products/${product.id}/stock`)
         .set("Authorization", `Bearer ${owner.token}`)
@@ -160,6 +182,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("TC-3: rolls back stock decrement and returns 500 INTERNAL_ERROR when Reservation.create rejects", async () => {
     const owner = await signupAdmin("Owner", "tc3@example.com");
+    const customer = await signupCustomer("Shopper TC3", "tc3-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 3);
 
     const spy = vi
@@ -169,6 +192,7 @@ describe("Reservations, atomic stock, and token auth", () => {
     try {
       const res = await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
         .send(reservationPayload(product.id, { quantity: 2 }));
 
       expect(res.status).toBe(500);
@@ -188,24 +212,30 @@ describe("Reservations, atomic stock, and token auth", () => {
     await assertStockSumInvariant(product.id, 3);
   });
 
-  it("Token handling: returns reservationToken once on create, stores 64-char hex tokenHash, and excludes both from GET", async () => {
+  it("Customer hold security: links hold to customerId, omits reservationToken/tokenHash, and blocks unauthenticated GET", async () => {
     const owner = await signupAdmin("Owner", "token-check@example.com");
+    const customer = await signupCustomer("Shopper Auth", "token-check-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 2);
 
     const createRes = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 1 }));
     expect(createRes.status).toBe(201);
-    expect(createRes.body.reservationToken).toMatch(/^[A-Za-z0-9_-]{32,128}$/);
+    expect(createRes.body.reservationToken).toBeUndefined();
     expect(createRes.body.tokenHash).toBeUndefined();
+    expect(createRes.body.customerId).toBe(customer.user.id);
 
-    const stored = await Reservation.findById(createRes.body.id).lean();
-    expect(stored.tokenHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(stored.tokenHash).not.toBe(createRes.body.reservationToken);
+    const stored = await Reservation.findById(createRes.body.id).select("+tokenHash").lean();
+    expect(stored.tokenHash).toBeNull();
+    expect(String(stored.customerId)).toBe(customer.user.id);
+
+    const anonGet = await request(app).get(`/api/reservations/${createRes.body.id}`);
+    expect(anonGet.status).toBe(401);
 
     const getRes = await request(app)
       .get(`/api/reservations/${createRes.body.id}`)
-      .set("X-Reservation-Token", createRes.body.reservationToken);
+      .set("Authorization", `Bearer ${customer.token}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.tokenHash).toBeUndefined();
     expect(getRes.body.reservationToken).toBeUndefined();
@@ -214,10 +244,12 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("TC-5: multiple active reservations maintain exact stock arithmetic (5 -> 3 -> 1 -> 409 -> 0) and sum invariant", async () => {
     const owner = await signupAdmin("Owner", "tc5@example.com");
+    const customer = await signupCustomer("Shopper TC5", "tc5-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 5);
 
     const r1 = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 2 }));
     expect(r1.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(3);
@@ -225,6 +257,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     const r2 = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 2 }));
     expect(r2.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(1);
@@ -232,6 +265,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     const r3Fail = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 2 }));
     expect(r3Fail.status).toBe(409);
     expect((await Product.findById(product.id)).stock).toBe(1);
@@ -239,6 +273,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     const r3Ok = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 1 }));
     expect(r3Ok.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(0);
@@ -247,17 +282,19 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("Cancel restores stock once and rejects a second cancel with 409", async () => {
     const owner = await signupAdmin("Owner", "cancel@example.com");
+    const customer = await signupCustomer("Shopper Cancel", "cancel-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 4);
 
     const created = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 2 }));
     expect(created.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(2);
 
     const cancel1 = await request(app)
       .patch(`/api/reservations/${created.body.id}/cancel`)
-      .set("X-Reservation-Token", created.body.reservationToken);
+      .set("Authorization", `Bearer ${customer.token}`);
     expect(cancel1.status).toBe(200);
     expect(cancel1.body.status).toBe("cancelled");
     expect(cancel1.body.cancelledAt).toBeTruthy();
@@ -266,7 +303,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     const cancel2 = await request(app)
       .patch(`/api/reservations/${created.body.id}/cancel`)
-      .set("X-Reservation-Token", created.body.reservationToken);
+      .set("Authorization", `Bearer ${customer.token}`);
     expect(cancel2.status).toBe(409);
     expect((await Product.findById(product.id)).stock).toBe(4);
     await assertStockSumInvariant(product.id, 4);
@@ -274,10 +311,12 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("Pickup transitions active to picked_up without changing stock and rejects a second pickup with 409", async () => {
     const owner = await signupAdmin("Owner", "pickup@example.com");
+    const customer = await signupCustomer("Shopper Pickup", "pickup-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 4);
 
     const created = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 2 }));
     expect(created.status).toBe(201);
     expect((await Product.findById(product.id)).stock).toBe(2);
@@ -299,117 +338,100 @@ describe("Reservations, atomic stock, and token auth", () => {
     await assertStockSumInvariant(product.id, 4);
   });
 
-  it("TC-11: enforces the full BR-19 authorization matrix on GET and cancel", async () => {
+  it("TC-11: enforces authenticated customer & store-owner authorization on POST, GET, and cancel", async () => {
     const owner = await signupAdmin("Owner", "br19-owner@example.com");
     const otherAdmin = await signupAdmin("Other", "br19-other@example.com");
+    const custOwner = await signupCustomer("Customer Owner", "br19-cust1@example.com");
+    const otherCust = await signupCustomer("Other Customer", "br19-cust2@example.com");
     const { product } = await createStoreAndProduct(owner.token, 10);
 
     async function makeFreshHold() {
       const res = await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${custOwner.token}`)
         .send(reservationPayload(product.id, { quantity: 1 }));
       expect(res.status).toBe(201);
       return res.body;
     }
 
-    // 1. valid token -> 200 (GET & cancel)
+    // 1. Anonymous, bad JWT, or store_admin on POST -> rejected and stock stays unchanged
+    const anonCreate = await request(app)
+      .post("/api/reservations")
+      .send(reservationPayload(product.id, { quantity: 1 }));
+    expect(anonCreate.status).toBe(401);
+    const badJwtCreate = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", "Bearer not.a.jwt")
+      .send(reservationPayload(product.id, { quantity: 1 }));
+    expect(badJwtCreate.status).toBe(401);
+    const adminCreate = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send(reservationPayload(product.id, { quantity: 1 }));
+    expect(adminCreate.status).toBe(403);
+    expect((await Product.findById(product.id)).stock).toBe(10);
+
+    // 2. Owning customer JWT -> 200 (GET & cancel)
     const h1 = await makeFreshHold();
     expect(
-      (await request(app).get(`/api/reservations/${h1.id}`).set("X-Reservation-Token", h1.reservationToken)).status
+      (await request(app).get(`/api/reservations/${h1.id}`).set("Authorization", `Bearer ${custOwner.token}`)).status
     ).toBe(200);
     expect(
-      (await request(app).patch(`/api/reservations/${h1.id}/cancel`).set("X-Reservation-Token", h1.reservationToken)).status
+      (await request(app).patch(`/api/reservations/${h1.id}/cancel`).set("Authorization", `Bearer ${custOwner.token}`)).status
     ).toBe(200);
 
-    // 2. malformed token ("short", "bad!@#token") -> 400
+    // 3. Legacy X-Reservation-Token header without JWT -> 401 (no anonymous token access)
     const h2 = await makeFreshHold();
+    const fakeHeaderVal = crypto.randomBytes(32).toString("hex");
     expect(
-      (await request(app).get(`/api/reservations/${h2.id}`).set("X-Reservation-Token", "short")).status
-    ).toBe(400);
+      (await request(app).get(`/api/reservations/${h2.id}`).set("X-Reservation-Token", fakeHeaderVal)).status
+    ).toBe(401);
     expect(
-      (await request(app).patch(`/api/reservations/${h2.id}/cancel`).set("X-Reservation-Token", "bad!@#token")).status
-    ).toBe(400);
+      (await request(app).patch(`/api/reservations/${h2.id}/cancel`).set("X-Reservation-Token", fakeHeaderVal)).status
+    ).toBe(401);
 
-    // 3. well-formed wrong token (64 random hex chars) -> 403
-    const h3 = await makeFreshHold();
-    const wrongWellFormed = crypto.randomBytes(32).toString("hex");
+    // 4. Other customer JWT -> 403
     expect(
-      (await request(app).get(`/api/reservations/${h3.id}`).set("X-Reservation-Token", wrongWellFormed)).status
+      (await request(app).get(`/api/reservations/${h2.id}`).set("Authorization", `Bearer ${otherCust.token}`)).status
     ).toBe(403);
     expect(
-      (await request(app).patch(`/api/reservations/${h3.id}/cancel`).set("X-Reservation-Token", wrongWellFormed)).status
+      (await request(app).patch(`/api/reservations/${h2.id}/cancel`).set("Authorization", `Bearer ${otherCust.token}`)).status
     ).toBe(403);
 
-    // 4. no credentials -> 401
-    const h4 = await makeFreshHold();
-    expect((await request(app).get(`/api/reservations/${h4.id}`)).status).toBe(401);
-    expect((await request(app).patch(`/api/reservations/${h4.id}/cancel`)).status).toBe(401);
-
-    // 5. owner JWT -> 200
-    const h5 = await makeFreshHold();
-    expect(
-      (await request(app).get(`/api/reservations/${h5.id}`).set("Authorization", `Bearer ${owner.token}`)).status
-    ).toBe(200);
-    expect(
-      (await request(app).patch(`/api/reservations/${h5.id}/cancel`).set("Authorization", `Bearer ${owner.token}`)).status
-    ).toBe(200);
-
-    // 6. other admin JWT, no token -> 403
-    const h6 = await makeFreshHold();
-    expect(
-      (await request(app).get(`/api/reservations/${h6.id}`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
-    ).toBe(403);
-    expect(
-      (await request(app).patch(`/api/reservations/${h6.id}/cancel`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
-    ).toBe(403);
-
-    // 7. owner JWT plus wrong (or malformed) token -> 200 (JWT takes precedence and ignores token)
-    const h7 = await makeFreshHold();
+    // 5. Store owner JWT -> 200 (even if stray X-Reservation-Token is present)
     expect(
       (
         await request(app)
-          .get(`/api/reservations/${h7.id}`)
+          .get(`/api/reservations/${h2.id}`)
           .set("Authorization", `Bearer ${owner.token}`)
           .set("X-Reservation-Token", "bad!token")
       ).status
     ).toBe(200);
     expect(
-      (
-        await request(app)
-          .patch(`/api/reservations/${h7.id}/cancel`)
-          .set("Authorization", `Bearer ${owner.token}`)
-          .set("X-Reservation-Token", wrongWellFormed)
-      ).status
+      (await request(app).patch(`/api/reservations/${h2.id}/cancel`).set("Authorization", `Bearer ${owner.token}`)).status
     ).toBe(200);
 
-    // 8. other admin JWT plus correct token -> 200
-    const h8 = await makeFreshHold();
+    // 6. Other store admin JWT -> 403
+    const h3 = await makeFreshHold();
     expect(
-      (
-        await request(app)
-          .get(`/api/reservations/${h8.id}`)
-          .set("Authorization", `Bearer ${otherAdmin.token}`)
-          .set("X-Reservation-Token", h8.reservationToken)
-      ).status
-    ).toBe(200);
+      (await request(app).get(`/api/reservations/${h3.id}`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
+    ).toBe(403);
     expect(
-      (
-        await request(app)
-          .patch(`/api/reservations/${h8.id}/cancel`)
-          .set("Authorization", `Bearer ${otherAdmin.token}`)
-          .set("X-Reservation-Token", h8.reservationToken)
-      ).status
-    ).toBe(200);
+      (await request(app).patch(`/api/reservations/${h3.id}/cancel`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
+    ).toBe(403);
 
-    // 9. cancel body with shopperPhone -> 400, and reservation stays active
-    const h9 = await makeFreshHold();
+    // 7. No credentials -> 401
+    expect((await request(app).get(`/api/reservations/${h3.id}`)).status).toBe(401);
+    expect((await request(app).patch(`/api/reservations/${h3.id}/cancel`)).status).toBe(401);
+
+    // 8. Cancel body with shopperPhone -> 400, and reservation stays active
     const cancelWithPhone = await request(app)
-      .patch(`/api/reservations/${h9.id}/cancel`)
-      .set("X-Reservation-Token", h9.reservationToken)
+      .patch(`/api/reservations/${h3.id}/cancel`)
+      .set("Authorization", `Bearer ${custOwner.token}`)
       .send({ shopperPhone: "9123456789" });
     expect(cancelWithPhone.status).toBe(400);
     expect(cancelWithPhone.body.error.code).toBe("VALIDATION_ERROR");
-    expect((await Reservation.findById(h9.id)).status).toBe("active");
+    expect((await Reservation.findById(h3.id)).status).toBe("active");
 
     await assertStockSumInvariant(product.id, 10);
   });
@@ -417,6 +439,7 @@ describe("Reservations, atomic stock, and token auth", () => {
   it("TC-12 (reservation) & store reservation listing: enforces ownership, pagination, status filter, and 400 on bad status", async () => {
     const owner = await signupAdmin("Owner", "list-owner@example.com");
     const other = await signupAdmin("Other", "list-other@example.com");
+    const customer = await signupCustomer("List Shopper", "list-cust@example.com");
     const { store, product } = await createStoreAndProduct(owner.token, 10);
 
     const baseTime = Date.UTC(2026, 11, 18, 14, 0, 0);
@@ -424,6 +447,7 @@ describe("Reservations, atomic stock, and token auth", () => {
     const r1 = (
       await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
         .send(reservationPayload(product.id, { shopperName: "Shopper 1" }))
     ).body;
 
@@ -431,6 +455,7 @@ describe("Reservations, atomic stock, and token auth", () => {
     const r2 = (
       await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
         .send(reservationPayload(product.id, { shopperName: "Shopper 2" }))
     ).body;
 
@@ -438,6 +463,7 @@ describe("Reservations, atomic stock, and token auth", () => {
     const r3 = (
       await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
         .send(reservationPayload(product.id, { shopperName: "Shopper 3" }))
     ).body;
 
@@ -484,6 +510,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("Validation: rejects quantity 0 and 11, invalid productId, and forbidden fields with 400 VALIDATION_ERROR", async () => {
     const owner = await signupAdmin("Owner", "val-res@example.com");
+    const customer = await signupCustomer("Validation Shopper", "val-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 5);
 
     for (const badBody of [
@@ -495,7 +522,10 @@ describe("Reservations, atomic stock, and token auth", () => {
       reservationPayload(product.id, { expiresAt: new Date().toISOString() }),
       reservationPayload(product.id, { createdBy: owner.user.id }),
     ]) {
-      const res = await request(app).post("/api/reservations").send(badBody);
+      const res = await request(app)
+        .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
+        .send(badBody);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe("VALIDATION_ERROR");
     }
@@ -503,6 +533,7 @@ describe("Reservations, atomic stock, and token auth", () => {
     // Pickup rejects non-empty body
     const created = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id));
     const badPickupBody = await request(app)
       .patch(`/api/reservations/${created.body.id}/pickup`)
@@ -515,11 +546,13 @@ describe("Reservations, atomic stock, and token auth", () => {
   it("Check 2 (Pickup 403 vs 404): returns 403 when non-owner admin calls pickup (reservation stays active) and 404 for missing ObjectId", async () => {
     const adminA = await signupAdmin("Admin A", "pickup-a@example.com");
     const adminB = await signupAdmin("Admin B", "pickup-b@example.com");
+    const customer = await signupCustomer("Pickup Check Shopper", "pickup-check-cust@example.com");
     const { product } = await createStoreAndProduct(adminA.token, 3);
 
     const hold = (
       await request(app)
         .post("/api/reservations")
+        .set("Authorization", `Bearer ${customer.token}`)
         .send(reservationPayload(product.id, { quantity: 1 }))
     ).body;
 
@@ -540,9 +573,10 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("Check 4 (Empty body): allows no body/no Content-Type on cancel and pickup, and rejects JSON or raw body even without Content-Type", async () => {
     const owner = await signupAdmin("Owner", "empty-body@example.com");
+    const customer = await signupCustomer("Empty Body Shopper", "empty-body-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 5);
 
-    const sendRawPatchNoContentType = (serverUrl, pathStr, rawBody) =>
+    const sendRawPatchNoContentType = (serverUrl, pathStr, rawBody, authToken = owner.token) =>
       new Promise((resolve, reject) => {
         const url = new URL(pathStr, serverUrl);
         const req = http.request(
@@ -550,7 +584,7 @@ describe("Reservations, atomic stock, and token auth", () => {
           {
             method: "PATCH",
             headers: {
-              Authorization: `Bearer ${owner.token}`,
+              Authorization: `Bearer ${authToken}`,
               ...(rawBody !== undefined ? { "Content-Length": Buffer.byteLength(rawBody) } : {}),
             },
           },
@@ -579,14 +613,17 @@ describe("Reservations, atomic stock, and token auth", () => {
     try {
       // Cancel with no body & no Content-Type -> 200
       const hCancelOk = (
-        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
       ).body;
       const rawNoBodyCancel = await new Promise((resolve, reject) => {
         const req = http.request(
           new URL(`/api/reservations/${hCancelOk.id}/cancel`, baseUrl),
           {
             method: "PATCH",
-            headers: { "X-Reservation-Token": hCancelOk.reservationToken },
+            headers: { Authorization: `Bearer ${customer.token}` },
           },
           (res) => {
             let chunks = "";
@@ -604,11 +641,14 @@ describe("Reservations, atomic stock, and token auth", () => {
 
       // Cancel with JSON body {"shopperPhone":"9876543210"} + Content-Type: application/json -> 400
       const hCancelBadJson = (
-        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
       ).body;
       const badJsonCancel = await request(app)
         .patch(`/api/reservations/${hCancelBadJson.id}/cancel`)
-        .set("X-Reservation-Token", hCancelBadJson.reservationToken)
+        .set("Authorization", `Bearer ${customer.token}`)
         .set("Content-Type", "application/json")
         .send({ shopperPhone: "9876543210" });
       expect(badJsonCancel.status).toBe(400);
@@ -619,7 +659,8 @@ describe("Reservations, atomic stock, and token auth", () => {
       const rawBodyNoCtCancel = await sendRawPatchNoContentType(
         baseUrl,
         `/api/reservations/${hCancelBadJson.id}/cancel`,
-        '{"shopperPhone":"9876543210"}'
+        '{"shopperPhone":"9876543210"}',
+        customer.token
       );
       expect(rawBodyNoCtCancel.status).toBe(400);
       expect(rawBodyNoCtCancel.body.error.code).toBe("VALIDATION_ERROR");
@@ -627,7 +668,10 @@ describe("Reservations, atomic stock, and token auth", () => {
 
       // Pickup with no body & no Content-Type -> 200
       const hPickupOk = (
-        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
       ).body;
       const noBodyPickup = await sendRawPatchNoContentType(
         baseUrl,
@@ -639,7 +683,10 @@ describe("Reservations, atomic stock, and token auth", () => {
 
       // Pickup with JSON body {"shopperPhone":"9876543210"} + Content-Type: application/json -> 400
       const hPickupBad = (
-        await request(app).post("/api/reservations").send(reservationPayload(product.id))
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
       ).body;
       const badJsonPickup = await request(app)
         .patch(`/api/reservations/${hPickupBad.id}/pickup`)
@@ -666,6 +713,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
   it("Part 2a-d (Empty-body edge cases): tests Content-Length 0, empty application/json, chunked empty, and whitespace-only JSON on cancel and pickup with no side effects", async () => {
     const owner = await signupAdmin("Owner", "empty-edge@example.com");
+    const customer = await signupCustomer("Edge Shopper", "empty-edge-cust@example.com");
     const { product } = await createStoreAndProduct(owner.token, 10);
 
     const srv = await new Promise((resolve) => {
@@ -694,14 +742,24 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     try {
       // Case a: Content-Length: 0, no body, no Content-Type -> 200 on cancel and pickup
-      const hCancelA = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const hCancelA = (
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
+      ).body;
       const cancelA = await sendRawSocketHttp(
-        `PATCH /api/reservations/${hCancelA.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hCancelA.reservationToken}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+        `PATCH /api/reservations/${hCancelA.id}/cancel HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${customer.token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
       );
       expect(cancelA.status).toBe(200);
       expect(cancelA.body.status).toBe("cancelled");
 
-      const hPickupA = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const hPickupA = (
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
+      ).body;
       const pickupA = await sendRawSocketHttp(
         `PATCH /api/reservations/${hPickupA.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
       );
@@ -709,14 +767,24 @@ describe("Reservations, atomic stock, and token auth", () => {
       expect(pickupA.body.status).toBe("picked_up");
 
       // Case b: exact empty body "" (0 bytes) sent as application/json -> 200 on cancel and pickup
-      const hCancelB = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const hCancelB = (
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
+      ).body;
       const cancelB = await sendRawSocketHttp(
-        `PATCH /api/reservations/${hCancelB.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hCancelB.reservationToken}\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+        `PATCH /api/reservations/${hCancelB.id}/cancel HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${customer.token}\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
       );
       expect(cancelB.status).toBe(200);
       expect(cancelB.body.status).toBe("cancelled");
 
-      const hPickupB = (await request(app).post("/api/reservations").send(reservationPayload(product.id))).body;
+      const hPickupB = (
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id))
+      ).body;
       const pickupB = await sendRawSocketHttp(
         `PATCH /api/reservations/${hPickupB.id}/pickup HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${owner.token}\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
       );
@@ -724,11 +792,16 @@ describe("Reservations, atomic stock, and token auth", () => {
       expect(pickupB.body.status).toBe("picked_up");
 
       // Case c: Transfer-Encoding: chunked with empty body and no Content-Type -> 400 VALIDATION_ERROR; stock & status unchanged
-      const hShared = (await request(app).post("/api/reservations").send(reservationPayload(product.id, { quantity: 2 }))).body;
+      const hShared = (
+        await request(app)
+          .post("/api/reservations")
+          .set("Authorization", `Bearer ${customer.token}`)
+          .send(reservationPayload(product.id, { quantity: 2 }))
+      ).body;
       const stockBeforeRejects = (await Product.findById(product.id)).stock;
 
       const cancelC = await sendRawSocketHttp(
-        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hShared.reservationToken}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`
+        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${customer.token}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`
       );
       expect(cancelC.status).toBe(400);
       expect(cancelC.body.error.code).toBe("VALIDATION_ERROR");
@@ -745,7 +818,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
       // Case d: whitespace-only body ("   ") sent as application/json -> 400 VALIDATION_ERROR (Malformed JSON); stock & status unchanged
       const cancelD = await sendRawSocketHttp(
-        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nX-Reservation-Token: ${hShared.reservationToken}\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   `
+        `PATCH /api/reservations/${hShared.id}/cancel HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${customer.token}\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   `
       );
       expect(cancelD.status).toBe(400);
       expect(cancelD.body.error.code).toBe("VALIDATION_ERROR");
@@ -766,12 +839,14 @@ describe("Reservations, atomic stock, and token auth", () => {
     }
   });
 
-  it("TC-46: GET /api/reservations/:reservationId includes store contact with valid credentials and returns 401 without store data when unauthenticated", async () => {
+  it("TC-46: GET /api/reservations/:reservationId includes store contact with valid customer JWT and returns 401 without store data when unauthenticated", async () => {
     const owner = await signupAdmin("Owner", "tc46-owner@example.com");
+    const customer = await signupCustomer("TC46 Shopper", "tc46-cust@example.com");
     const { store, product } = await createStoreAndProduct(owner.token, 5);
 
     const createRes = await request(app)
       .post("/api/reservations")
+      .set("Authorization", `Bearer ${customer.token}`)
       .send(reservationPayload(product.id, { quantity: 1 }));
     expect(createRes.status).toBe(201);
     expect(createRes.body.store).toBeUndefined();
@@ -783,7 +858,7 @@ describe("Reservations, atomic stock, and token auth", () => {
 
     const getRes = await request(app)
       .get(`/api/reservations/${createRes.body.id}`)
-      .set("X-Reservation-Token", createRes.body.reservationToken);
+      .set("Authorization", `Bearer ${customer.token}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.store).toEqual({
       id: store.id,
@@ -795,5 +870,68 @@ describe("Reservations, atomic stock, and token auth", () => {
       mallName: store.mallName,
       verificationStatus: "unverified",
     });
+  });
+
+  it("Release-gate auth invariant: failed authorization never modifies stock or expires another user's hold", async () => {
+    const T = Date.UTC(2026, 11, 18, 16, 0, 0);
+    setClockForTests(() => T);
+
+    const owner = await signupAdmin("Owner", "rg-owner@example.com");
+    const otherAdmin = await signupAdmin("Other Admin", "rg-other-admin@example.com");
+    const custOwner = await signupCustomer("Cust One", "rg-cust1@example.com");
+    const otherCust = await signupCustomer("Cust Two", "rg-cust2@example.com");
+    const { store, product } = await createStoreAndProduct(owner.token, 5);
+
+    const holdRes = await request(app)
+      .post("/api/reservations")
+      .set("Authorization", `Bearer ${custOwner.token}`)
+      .send(reservationPayload(product.id, { quantity: 2 }));
+    expect(holdRes.status).toBe(201);
+    const holdId = holdRes.body.id;
+    expect((await Product.findById(product.id)).stock).toBe(3);
+
+    // Role isolation across customer and admin reservation routes
+    expect(
+      (await request(app).get("/api/customers/reservations").set("Authorization", `Bearer ${owner.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).get(`/api/stores/${store.id}/reservations`).set("Authorization", `Bearer ${custOwner.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).patch(`/api/reservations/${holdId}/pickup`).set("Authorization", `Bearer ${custOwner.token}`)).status
+    ).toBe(403);
+
+    // Failed cancellations (anonymous, bad JWT, wrong customer, non-owner admin) never change status or stock
+    expect((await request(app).patch(`/api/reservations/${holdId}/cancel`)).status).toBe(401);
+    expect(
+      (await request(app).patch(`/api/reservations/${holdId}/cancel`).set("Authorization", "Bearer bad.jwt")).status
+    ).toBe(401);
+    expect(
+      (await request(app).patch(`/api/reservations/${holdId}/cancel`).set("Authorization", `Bearer ${otherCust.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).patch(`/api/reservations/${holdId}/cancel`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
+    ).toBe(403);
+    expect((await Reservation.findById(holdId)).status).toBe("active");
+    expect((await Product.findById(product.id)).stock).toBe(3);
+
+    // Advance clock past 30 minutes: unauthorized GET must return 403 BEFORE releasing expiry or modifying stock
+    setClockForTests(() => T + 31 * 60 * 1000);
+    expect(
+      (await request(app).get(`/api/reservations/${holdId}`).set("Authorization", `Bearer ${otherCust.token}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).get(`/api/reservations/${holdId}`).set("Authorization", `Bearer ${otherAdmin.token}`)).status
+    ).toBe(403);
+    expect((await Reservation.findById(holdId)).status).toBe("active");
+    expect((await Product.findById(product.id)).stock).toBe(3);
+
+    // Authorized owner GET now triggers read-time expiry once and restores stock cleanly
+    const ownerGet = await request(app)
+      .get(`/api/reservations/${holdId}`)
+      .set("Authorization", `Bearer ${custOwner.token}`);
+    expect(ownerGet.status).toBe(200);
+    expect(ownerGet.body.status).toBe("expired");
+    expect((await Product.findById(product.id)).stock).toBe(5);
   });
 });

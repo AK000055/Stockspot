@@ -9,10 +9,7 @@ import {
 } from "../lib/query.js";
 import {
   clearStoredAuth,
-  getHoldToken,
   getStoredAuth,
-  removeHoldToken,
-  setHoldToken,
   setStoredAuth,
 } from "../lib/storage.js";
 
@@ -179,20 +176,8 @@ describe("formatters, UTF-8 byte lengths, and countdown clamping", () => {
   });
 });
 
-describe("token storage and removal", () => {
-  it("stores, reads, and removes hold tokens in sessionStorage cleanly", () => {
-    const id = "65f1a2b3c4d5e6f7a8b9c0d1";
-    expect(getHoldToken(id)).toBeNull();
-    setHoldToken(id, "tok_abcdef1234567890_secretvalue_12345");
-    expect(getHoldToken(id)).toBe("tok_abcdef1234567890_secretvalue_12345");
-    expect(window.sessionStorage.getItem(`stockspot.hold.${id}`)).toBe(
-      "tok_abcdef1234567890_secretvalue_12345"
-    );
-    removeHoldToken(id);
-    expect(getHoldToken(id)).toBeNull();
-  });
-
-  it("stores and clears admin JWT auth cleanly in localStorage", () => {
+describe("auth storage", () => {
+  it("stores and clears JWT auth cleanly in localStorage", () => {
     expect(getStoredAuth()).toBeNull();
     setStoredAuth({
       token: "jwt.token.here",

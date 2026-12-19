@@ -60,6 +60,7 @@ export function signToken(user, { expiresIn } = {}) {
   const payload = {
     sub: subject,
     role: user.role,
+    scope: "access",
   };
 
   return jwt.sign(payload, getJwtSecret(), {
@@ -68,8 +69,34 @@ export function signToken(user, { expiresIn } = {}) {
   });
 }
 
+export function signMfaToken(user, { expiresIn = "5m" } = {}) {
+  const subject = String(user._id ?? user.id);
+  return jwt.sign(
+    {
+      sub: subject,
+      role: user.role,
+      scope: "mfa_pending",
+    },
+    getJwtSecret(),
+    {
+      algorithm: "HS256",
+      expiresIn,
+    }
+  );
+}
+
 export function verifyToken(token) {
   return jwt.verify(token, getJwtSecret(), {
     algorithms: ["HS256"],
   });
+}
+
+export function verifyMfaToken(token) {
+  const payload = jwt.verify(token, getJwtSecret(), {
+    algorithms: ["HS256"],
+  });
+  if (!payload || typeof payload !== "object" || payload.scope !== "mfa_pending") {
+    throw new Error("Invalid MFA token scope");
+  }
+  return payload;
 }

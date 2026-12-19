@@ -2,9 +2,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
+import QRCode from "qrcode";
 import {
   ClipboardList,
+  Copy,
   Crosshair,
+  FileText,
+  KeyRound,
+  Lock,
   MapPin,
   Package,
   Pencil,
@@ -13,16 +18,23 @@ import {
   ShieldCheck,
   Store,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   createStore,
   deleteStore,
+  disableAdminTotp,
+  downloadVerificationDocument,
+  enableAdminTotp,
+  getMyProfile,
   listMyStores,
   listStoreProducts,
   requestStoreVerification,
+  setupAdminTotp,
   updateStore,
 } from "../api/endpoints.js";
+import { useAuth } from "../context/AuthContext.jsx";
 import Button from "../components/Button.jsx";
 import Card from "../components/Card.jsx";
 import Dialog from "../components/Dialog.jsx";
@@ -139,6 +151,7 @@ function validateStoreForm(form) {
 }
 
 export default function DashboardPage() {
+  const { user, updateUser } = useAuth();
   const shouldReduceMotion = useReducedMotion();
   const [stores, setStores] = useState([]);
   const [productCounts, setProductCounts] = useState({});
@@ -157,9 +170,21 @@ export default function DashboardPage() {
   const [verifyTarget, setVerifyTarget] = useState(null);
   const [gstinInput, setGstinInput] = useState("");
   const [declarationChecked, setDeclarationChecked] = useState(false);
+  const [verifyFiles, setVerifyFiles] = useState([]);
   const [verifyFieldErrors, setVerifyFieldErrors] = useState({});
   const [verifyServerError, setVerifyServerError] = useState("");
   const [requestingVerification, setRequestingVerification] = useState(false);
+
+  const [totpEnabled, setTotpEnabled] = useState(Boolean(user?.totpEnabled));
+  const [mfaSetupOpen, setMfaSetupOpen] = useState(false);
+  const [mfaSetupData, setMfaSetupData] = useState(null); // { otpauthUri, manualKey, qrDataUrl }
+  const [mfaEnableCode, setMfaEnableCode] = useState("");
+  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState([]);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState("");
+  const [mfaDisableOpen, setMfaDisableOpen] = useState(false);
+  const [mfaDisablePassword, setMfaDisablePassword] = useState("");
+  const [mfaDisableCode, setMfaDisableCode] = useState("");
 
   const [storeToDelete, setStoreToDelete] = useState(null);
   const [deleteError, setDeleteError] = useState("");
@@ -198,6 +223,115 @@ export default function DashboardPage() {
   useEffect(() => {
     loadStores();
   }, [loadStores]);
+
+  useEffect(() => {
+    let active = true;
+    getMyProfile()
+      .then((res) => {
+        if (!active || !res?.user) return;
+        setTotpEnabled(Boolean(res.user.totpEnabled));
+        updateUser(res.user);
+      })
+      .catch(() => {
+        // Optional sync when /api/auth/me is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [updateUser]);
+
+  async function handleStartTotpSetup() {
+    setMfaBusy(true);
+    setMfaError("");
+    setMfaEnableCode("");
+    setMfaRecoveryCodes([]);
+    try {
+      const setup = await setupAdminTotp();
+      const qrDataUrl = await QRCode.toDataURL(setup.otpauthUri, {
+        width: 196,
+        margin: 1,
+      });
+      setMfaSetupData({
+        otpauthUri: setup.otpauthUri,
+        manualKey: setup.manualKey,
+        qrDataUrl,
+      });
+      setMfaSetupOpen(true);
+    } catch (err) {
+      toast.error(err.message || "Could not start 2FA setup.");
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleEnableTotpSubmit(event) {
+    event.preventDefault();
+    const cleanCode = mfaEnableCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setMfaError("Enter the 6-digit code from your authenticator app.");
+      return;
+    }
+
+    setMfaBusy(true);
+    setMfaError("");
+    try {
+      const res = await enableAdminTotp(cleanCode);
+      setTotpEnabled(true);
+      setMfaRecoveryCodes(Array.isArray(res?.recoveryCodes) ? res.recoveryCodes : []);
+      if (res?.user) updateUser(res.user);
+      toast.success("Two-factor authentication enabled");
+    } catch (err) {
+      setMfaError(err.message || "Invalid authenticator code.");
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleDisableTotpSubmit(event) {
+    event.preventDefault();
+    if (!mfaDisablePassword || !mfaDisableCode.trim()) {
+      setMfaError("Enter both your password and an authenticator or recovery code.");
+      return;
+    }
+
+    setMfaBusy(true);
+    setMfaError("");
+    try {
+      const raw = mfaDisableCode.trim();
+      const isOtp = /^\d{6}$/.test(raw);
+      const res = await disableAdminTotp({
+        password: mfaDisablePassword,
+        code: isOtp ? raw : undefined,
+        recoveryCode: isOtp ? undefined : raw,
+      });
+      setTotpEnabled(false);
+      if (res?.user) updateUser(res.user);
+      setMfaDisableOpen(false);
+      setMfaDisablePassword("");
+      setMfaDisableCode("");
+      toast.success("Two-factor authentication disabled");
+    } catch (err) {
+      setMfaError(err.message || "Could not disable 2FA.");
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleDownloadOwnDocument(storeId, doc) {
+    try {
+      const blob = await downloadVerificationDocument({ isReviewer: false, storeId, docId: doc.id });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = doc.originalName || "verification-document";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err.message || "Could not download verification document.");
+    }
+  }
 
   function openCreateDialog() {
     setStoreDialogMode("create");
@@ -300,8 +434,42 @@ export default function DashboardPage() {
     setVerifyTarget(store);
     setGstinInput(store?.gstin || "");
     setDeclarationChecked(false);
+    setVerifyFiles([]);
     setVerifyFieldErrors({});
     setVerifyServerError("");
+  }
+
+  function handleSelectVerifyFiles(event) {
+    const selected = Array.from(event.target.files || []);
+    const allowedTypes = new Set([
+      "application/pdf",
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+    ]);
+    if (selected.length > 3) {
+      setVerifyFieldErrors((prev) => ({
+        ...prev,
+        documents: "Upload at most 3 verification documents.",
+      }));
+      return;
+    }
+    const invalid = selected.find(
+      (f) => !allowedTypes.has(f.type) || f.size > 2 * 1024 * 1024
+    );
+    if (invalid) {
+      setVerifyFieldErrors((prev) => ({
+        ...prev,
+        documents: "Each file must be PDF, PNG, JPEG, or WEBP and at most 2 MB.",
+      }));
+      return;
+    }
+    setVerifyFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.documents;
+      return next;
+    });
+    setVerifyFiles(selected);
   }
 
   async function handleRequestVerificationSubmit(event) {
@@ -331,9 +499,11 @@ export default function DashboardPage() {
       await requestStoreVerification(verifyTarget.id, {
         gstin: upperGstin || undefined,
         declaration: true,
+        files: verifyFiles,
       });
       toast.success("Verification request submitted");
       setVerifyTarget(null);
+      setVerifyFiles([]);
       await loadStores();
     } catch (err) {
       if (err.details?.length) {
@@ -374,10 +544,31 @@ export default function DashboardPage() {
         title="Your stores"
         subtitle="Manage store locations, live product inventory, and incoming pickup holds."
         actions={
-          <Button variant="primary" onClick={openCreateDialog}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add store</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {totpEnabled ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setMfaError("");
+                  setMfaDisablePassword("");
+                  setMfaDisableCode("");
+                  setMfaDisableOpen(true);
+                }}
+              >
+                <Lock className="h-4 w-4 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
+                <span>2FA enabled</span>
+              </Button>
+            ) : (
+              <Button variant="secondary" disabled={mfaBusy} onClick={handleStartTotpSetup}>
+                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                <span>Enable 2FA</span>
+              </Button>
+            )}
+            <Button variant="primary" onClick={openCreateDialog}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add store</span>
+            </Button>
+          </div>
         }
       />
 
@@ -446,6 +637,30 @@ export default function DashboardPage() {
                       <div className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2]/50 px-3 py-2 text-[13px] text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A]/50 dark:text-[#FECACA]">
                         <span className="font-semibold">Reason: </span>
                         <span>{store.rejectionReason}</span>
+                      </div>
+                    ) : null}
+
+                    {verificationStatus === "suspended" && store.suspendedReason ? (
+                      <div className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2]/60 px-3 py-2 text-[13px] text-[#991B1B] dark:border-[#991B1B] dark:bg-[#450A0A]/60 dark:text-[#FECACA]">
+                        <span className="font-semibold">Suspended: </span>
+                        <span>{store.suspendedReason}</span>
+                      </div>
+                    ) : null}
+
+                    {Array.isArray(store.verificationDocuments) &&
+                    store.verificationDocuments.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {store.verificationDocuments.map((doc) => (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={() => handleDownloadOwnDocument(store.id, doc)}
+                            className="inline-flex items-center gap-1 rounded-[8px] border border-[#E7E5E4] bg-[#FAFAF7] px-2 py-1 text-[12px] text-[#1C1917] hover:bg-[#F5F5F4] cursor-pointer dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36]"
+                          >
+                            <FileText className="h-3 w-3 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
+                            <span className="max-w-[140px] truncate">{doc.originalName}</span>
+                          </button>
+                        ))}
                       </div>
                     ) : null}
 
@@ -742,6 +957,42 @@ export default function DashboardPage() {
           </Field>
 
           <div className="space-y-1.5">
+            <label
+              htmlFor="verify-documents"
+              className="block text-[13px] font-medium text-[#1C1917] dark:text-[#F5F5F4]"
+            >
+              Business verification documents
+            </label>
+            <label
+              htmlFor="verify-documents"
+              className="flex min-h-[44px] items-center gap-2 rounded-[10px] border border-dashed border-[#D6D3D1] bg-[#FAFAF7] px-3 py-2 text-[13px] text-[#57534E] cursor-pointer hover:border-[#0F766E] dark:border-[#44403C] dark:bg-[#0C0A09] dark:text-[#A8A29E]"
+            >
+              <Upload className="h-4 w-4 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
+              <span>
+                {verifyFiles.length > 0
+                  ? `${verifyFiles.length} file${verifyFiles.length === 1 ? "" : "s"} selected: ${verifyFiles.map((f) => f.name).join(", ")}`
+                  : "Attach trade license, shop photo, or GST certificate"}
+              </span>
+            </label>
+            <input
+              id="verify-documents"
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+              onChange={handleSelectVerifyFiles}
+              className="sr-only"
+            />
+            <p className="text-[12px] text-[#57534E] dark:text-[#A8A29E]">
+              Optional — upload up to 3 private files (PDF, PNG, JPEG, WEBP; max 2 MB each). Never exposed publicly.
+            </p>
+            {verifyFieldErrors.documents ? (
+              <p role="alert" className="text-[13px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
+                {verifyFieldErrors.documents}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
             <label className="flex items-start gap-2.5 rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3 text-[14px] text-[#1C1917] cursor-pointer dark:border-[#44403C] dark:bg-[#0C0A09] dark:text-[#F5F5F4]">
               <input
                 type="checkbox"
@@ -812,6 +1063,141 @@ export default function DashboardPage() {
             </Button>
           </div>
         </div>
+      </Dialog>
+
+      <Dialog
+        open={mfaSetupOpen}
+        onClose={() => !mfaBusy && setMfaSetupOpen(false)}
+        title="Set up authenticator app (2FA)"
+        description="Protect your store administrator account with a time-based 6-digit code."
+      >
+        {mfaRecoveryCodes.length > 0 ? (
+          <div className="space-y-4">
+            <p className="text-[14px] text-[#15803D] font-medium dark:text-[#86EFAC]">
+              2FA is active. Save these single-use recovery codes somewhere safe—they are shown only once:
+            </p>
+            <div className="grid grid-cols-2 gap-2 rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3 font-mono text-[13px] dark:border-[#44403C] dark:bg-[#0C0A09]">
+              {mfaRecoveryCodes.map((code) => (
+                <span key={code}>{code}</span>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText?.(mfaRecoveryCodes.join("\n"));
+                  toast.success("Recovery codes copied");
+                }}
+              >
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                <span>Copy codes</span>
+              </Button>
+              <Button type="button" variant="primary" onClick={() => setMfaSetupOpen(false)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleEnableTotpSubmit} noValidate className="space-y-4">
+            {mfaError ? (
+              <div
+                role="alert"
+                className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
+              >
+                {mfaError}
+              </div>
+            ) : null}
+
+            {mfaSetupData?.qrDataUrl ? (
+              <div className="flex flex-col items-center gap-3 rounded-[10px] border border-[#E7E5E4] bg-white p-4 dark:border-[#44403C] dark:bg-[#0C0A09]">
+                <img
+                  src={mfaSetupData.qrDataUrl}
+                  alt="Scan this QR code with your authenticator app"
+                  className="h-44 w-44 rounded-[8px] bg-white p-1"
+                />
+                <div className="text-center text-[12px] text-[#57534E] dark:text-[#A8A29E]">
+                  <p>Or enter manual setup key:</p>
+                  <p className="mt-0.5 break-all font-mono font-semibold text-[#1C1917] select-all dark:text-[#F5F5F4]">
+                    {mfaSetupData.manualKey}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            <Field label="Confirm 6-digit code" htmlFor="enable-totp-code" required>
+              <Input
+                id="enable-totp-code"
+                inputMode="numeric"
+                maxLength={6}
+                value={mfaEnableCode}
+                onChange={(e) => setMfaEnableCode(e.target.value.replace(/\D/g, ""))}
+                placeholder="123456"
+              />
+            </Field>
+
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={mfaBusy}
+                onClick={() => setMfaSetupOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={mfaBusy}>
+                {mfaBusy ? "Enabling..." : "Verify & enable 2FA"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={mfaDisableOpen}
+        onClose={() => !mfaBusy && setMfaDisableOpen(false)}
+        title="Disable two-factor authentication?"
+        description="Confirm your password and a valid authenticator or recovery code to remove 2FA protection."
+      >
+        <form onSubmit={handleDisableTotpSubmit} noValidate className="space-y-4">
+          {mfaError ? (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
+            >
+              {mfaError}
+            </div>
+          ) : null}
+          <Field label="Account password" htmlFor="disable-totp-password" required>
+            <Input
+              id="disable-totp-password"
+              type="password"
+              value={mfaDisablePassword}
+              onChange={(e) => setMfaDisablePassword(e.target.value)}
+            />
+          </Field>
+          <Field label="6-digit code or recovery code" htmlFor="disable-totp-code" required>
+            <Input
+              id="disable-totp-code"
+              value={mfaDisableCode}
+              onChange={(e) => setMfaDisableCode(e.target.value)}
+              placeholder="123456 or XXXX-XXXX"
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={mfaBusy}
+              onClick={() => setMfaDisableOpen(false)}
+            >
+              Keep 2FA active
+            </Button>
+            <Button type="submit" variant="dangerSolid" disabled={mfaBusy}>
+              {mfaBusy ? "Disabling..." : "Disable 2FA"}
+            </Button>
+          </div>
+        </form>
       </Dialog>
     </div>
   );

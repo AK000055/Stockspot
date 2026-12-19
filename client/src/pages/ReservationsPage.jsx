@@ -124,7 +124,7 @@ export default function ReservationsPage() {
         actions={
           <Link
             to={`/stores/${storeId}/inventory`}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4] dark:hover:bg-[#292524]"
           >
             <Package className="h-4 w-4" aria-hidden="true" />
             <span>Manage inventory</span>
@@ -148,7 +148,7 @@ export default function ReservationsPage() {
               className={`min-h-[44px] rounded-[999px] px-4 text-[14px] font-medium transition-colors cursor-pointer ${
                 selected
                   ? "bg-[#0F766E] text-white"
-                  : "border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4]"
+                  : "border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4] dark:hover:bg-[#292524]"
               }`}
             >
               {tab.label}
@@ -201,7 +201,7 @@ export default function ReservationsPage() {
                         <StatusBadge status={item.status} />
                         <Badge tone="neutral">Qty {item.quantity}</Badge>
                       </div>
-                      <h2 className="text-[17px] font-semibold text-[#1C1917]">
+                      <h2 className="text-[17px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
                         {snapshot.brand ? `${snapshot.brand} · ` : ""}
                         {snapshot.name || "Product"}
                       </h2>
@@ -219,11 +219,13 @@ export default function ReservationsPage() {
                     <PriceText value={snapshot.price} className="text-[18px] shrink-0" />
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 border-t border-[#E7E5E4] pt-3 text-[14px] text-[#57534E] sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2 border-t border-[#E7E5E4] pt-3 text-[14px] text-[#57534E] sm:grid-cols-3 dark:border-[#44403C] dark:text-[#A8A29E]">
                     <div>
-                      <span className="font-medium text-[#1C1917]">{item.shopperName}</span>
+                      <span className="font-medium text-[#1C1917] dark:text-[#F5F5F4]">
+                        {item.shopperName}
+                      </span>
                       <p className="flex items-center gap-1.5 mt-0.5">
-                        <Phone className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                        <Phone className="h-3.5 w-3.5 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
                         <span>{item.shopperPhone}</span>
                       </p>
                     </div>
@@ -256,7 +258,7 @@ export default function ReservationsPage() {
                           </Button>
                         </>
                       ) : (
-                        <span className="text-[13px] text-[#57534E]">
+                        <span className="text-[13px] text-[#57534E] dark:text-[#A8A29E]">
                           {item.pickedUpAt
                             ? `Picked up ${formatDateTime(item.pickedUpAt)}`
                             : item.cancelledAt
@@ -283,7 +285,7 @@ export default function ReservationsPage() {
               >
                 Previous
               </Button>
-              <span className="text-[14px] text-[#57534E]">
+              <span className="text-[14px] text-[#57534E] dark:text-[#A8A29E]">
                 Page {data.page} of {data.totalPages}
               </span>
               <Button
@@ -317,7 +319,7 @@ export default function ReservationsPage() {
           {actionError ? (
             <div
               role="alert"
-              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+              className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
             >
               {actionError}
             </div>

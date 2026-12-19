@@ -1,6 +1,9 @@
-// Role-based home path resolution for admin and platform reviewer portals.
+// Role-based home path resolution across customer, store admin, and platform reviewer portals.
 
 export function getRoleHomePath(role) {
+  if (role === "customer") {
+    return "/reservations";
+  }
   if (role === "store_admin") {
     return "/dashboard";
   }
@@ -11,6 +14,9 @@ export function getRoleHomePath(role) {
 }
 
 export function getRoleHomeLabel(role) {
+  if (role === "customer") {
+    return "Go to My Reservations";
+  }
   if (role === "store_admin") {
     return "Go to Store Dashboard";
   }
@@ -22,7 +28,7 @@ export function getRoleHomeLabel(role) {
 
 export function getPostLoginPath(role, fromLocation) {
   const defaultPath = getRoleHomePath(role);
-  if (role !== "store_admin" && role !== "platform_reviewer") {
+  if (role !== "customer" && role !== "store_admin" && role !== "platform_reviewer") {
     return "/admin/login";
   }
 
@@ -34,11 +40,28 @@ export function getPostLoginPath(role, fromLocation) {
     return defaultPath;
   }
 
-  if (role === "platform_reviewer") {
-    return fromPathname.startsWith("/reviewer") ? `${fromPathname}${fromSearch}` : "/reviewer";
+  if (role === "customer") {
+    if (
+      fromPathname.startsWith("/reservations") ||
+      fromPathname.startsWith("/account") ||
+      fromPathname.startsWith("/holds/")
+    ) {
+      return `${fromPathname}${fromSearch}`;
+    }
+    return "/reservations";
   }
 
-  if (fromPathname.startsWith("/dashboard") || fromPathname.startsWith("/stores/")) {
+  if (role === "platform_reviewer") {
+    return fromPathname.startsWith("/reviewer") || fromPathname.startsWith("/admin/verification")
+      ? `${fromPathname}${fromSearch}`
+      : "/reviewer";
+  }
+
+  if (
+    fromPathname.startsWith("/dashboard") ||
+    fromPathname.startsWith("/admin/dashboard") ||
+    fromPathname.startsWith("/stores/")
+  ) {
     return `${fromPathname}${fromSearch}`;
   }
 

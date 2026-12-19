@@ -1,7 +1,7 @@
-// Persistent top navigation bar displaying shopper search link, theme switcher, and role-aware admin session controls.
+// Persistent top navigation bar displaying role-isolated links, theme switcher, and session actions.
 import { startTransition } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { LogOut, MapPin, ShieldCheck, Store } from "lucide-react";
+import { ClipboardList, LogOut, MapPin, ShieldCheck, Store, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import Button from "./Button.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
@@ -17,6 +17,13 @@ export default function Navbar() {
       logout();
     });
   }
+
+  const navLinkClass = ({ isActive }) =>
+    `min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 sm:px-3 text-[14px] sm:text-[15px] font-medium transition-colors ${
+      isActive
+        ? "bg-[#CCFBF1] text-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]"
+        : "text-[#57534E] hover:bg-[#F5F5F4] hover:text-[#1C1917] dark:text-[#D6D3D1] dark:hover:bg-[#292524] dark:hover:text-white"
+    }`;
 
   return (
     <nav
@@ -39,28 +46,35 @@ export default function Navbar() {
             to="/"
             end
             className={({ isActive }) =>
-              `${
-                isAuthenticated ? "hidden sm:inline-flex" : "inline-flex"
-              } min-h-[44px] items-center whitespace-nowrap rounded-[10px] px-2.5 sm:px-3 text-[14px] sm:text-[15px] font-medium transition-colors ${
-                isActive
-                  ? "bg-[#CCFBF1] text-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]"
-                  : "text-[#57534E] hover:bg-[#F5F5F4] hover:text-[#1C1917] dark:text-[#D6D3D1] dark:hover:bg-[#292524] dark:hover:text-white"
-              }`
+              `${isAuthenticated ? "hidden sm:inline-flex" : "inline-flex"} ${navLinkClass({ isActive })}`
             }
           >
             Find stock
           </NavLink>
 
+          {isAuthenticated && role === "customer" ? (
+            <>
+              <NavLink
+                to="/reservations"
+                className={({ isActive }) => `hidden sm:inline-flex ${navLinkClass({ isActive })}`}
+              >
+                <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                <span>My reservations</span>
+              </NavLink>
+              <NavLink
+                to="/account"
+                className={({ isActive }) => `hidden sm:inline-flex ${navLinkClass({ isActive })}`}
+              >
+                <User className="h-4 w-4" aria-hidden="true" />
+                <span>Account</span>
+              </NavLink>
+            </>
+          ) : null}
+
           {isAuthenticated && role === "store_admin" ? (
             <NavLink
               to="/dashboard"
-              className={({ isActive }) =>
-                `hidden sm:inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[15px] font-medium transition-colors ${
-                  isActive
-                    ? "bg-[#CCFBF1] text-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]"
-                    : "text-[#57534E] hover:bg-[#F5F5F4] hover:text-[#1C1917] dark:text-[#D6D3D1] dark:hover:bg-[#292524] dark:hover:text-white"
-                }`
-              }
+              className={({ isActive }) => `hidden sm:inline-flex ${navLinkClass({ isActive })}`}
             >
               <Store className="h-4 w-4" aria-hidden="true" />
               <span>Stores</span>
@@ -70,13 +84,7 @@ export default function Navbar() {
           {isAuthenticated && role === "platform_reviewer" ? (
             <NavLink
               to="/reviewer"
-              className={({ isActive }) =>
-                `hidden sm:inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[15px] font-medium transition-colors ${
-                  isActive
-                    ? "bg-[#CCFBF1] text-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]"
-                    : "text-[#57534E] hover:bg-[#F5F5F4] hover:text-[#1C1917] dark:text-[#D6D3D1] dark:hover:bg-[#292524] dark:hover:text-white"
-                }`
-              }
+              className={({ isActive }) => `hidden sm:inline-flex ${navLinkClass({ isActive })}`}
             >
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               <span>Verification queue</span>
@@ -97,7 +105,22 @@ export default function Navbar() {
                 <span>Sign out</span>
               </Button>
             </>
-          ) : null}
+          ) : (
+            <div className="hidden sm:flex items-center gap-1.5">
+              <NavLink
+                to="/login"
+                className={({ isActive }) => `inline-flex ${navLinkClass({ isActive })}`}
+              >
+                Sign in
+              </NavLink>
+              <Link
+                to="/register"
+                className="inline-flex min-h-[40px] items-center justify-center rounded-[10px] bg-[#0F766E] px-3 text-[14px] font-medium text-white hover:bg-[#0D5D57] whitespace-nowrap"
+              >
+                Register
+              </Link>
+            </div>
+          )}
         </div>
       </div>
     </nav>

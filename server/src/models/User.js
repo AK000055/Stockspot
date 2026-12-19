@@ -1,6 +1,21 @@
 import mongoose from "mongoose";
 import { now } from "../config/clock.js";
 
+const recoveryCodeHashSchema = new mongoose.Schema(
+  {
+    codeHash: {
+      type: String,
+      required: true,
+      match: [/^[0-9a-f]{64}$/, "codeHash must be a SHA-256 hex digest"],
+    },
+    usedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -28,8 +43,42 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      enum: ["store_admin", "platform_reviewer"],
+      enum: ["customer", "store_admin", "platform_reviewer"],
       default: "store_admin",
+    },
+    totpEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    totpSecretEncrypted: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    totpPendingSecretEncrypted: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    totpRecoveryCodeHashes: {
+      type: [recoveryCodeHashSchema],
+      default: [],
+      select: false,
+    },
+    totpFailedAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    totpLockedUntil: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    totpLastUsedStep: {
+      type: Number,
+      default: null,
+      select: false,
     },
   },
   {
@@ -39,9 +88,16 @@ const userSchema = new mongoose.Schema(
     toJSON: {
       transform(_doc, ret) {
         ret.id = String(ret._id);
+        ret.totpEnabled = Boolean(ret.totpEnabled);
         delete ret._id;
         delete ret.__v;
         delete ret.passwordHash;
+        delete ret.totpSecretEncrypted;
+        delete ret.totpPendingSecretEncrypted;
+        delete ret.totpRecoveryCodeHashes;
+        delete ret.totpFailedAttempts;
+        delete ret.totpLockedUntil;
+        delete ret.totpLastUsedStep;
         return ret;
       },
     },

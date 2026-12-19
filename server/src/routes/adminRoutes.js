@@ -9,11 +9,12 @@ import {
   listVerificationRequests,
   reviewStoreVerification,
 } from "../services/adminService.js";
+import { getStoreVerificationDocument } from "../services/storeService.js";
 
 const listVerificationsQuerySchema = {
   status: {
     type: "string",
-    enum: ["pending", "verified", "rejected"],
+    enum: ["pending", "verified", "rejected", "suspended"],
     default: "pending",
   },
   page: { type: "integer", min: 1, default: 1 },
@@ -24,7 +25,7 @@ const verificationDecisionSchema = {
   decision: {
     type: "string",
     required: true,
-    enum: ["approve", "reject"],
+    enum: ["approve", "reject", "suspend", "reinstate"],
   },
   reason: {
     type: "string",
@@ -36,12 +37,12 @@ const verificationDecisionSchema = {
 
 function validateVerificationDecisionRules(req, res, next) {
   const { decision, reason } = req.body;
-  if (decision === "reject" && reason === undefined) {
+  if ((decision === "reject" || decision === "suspend") && reason === undefined) {
     return res.status(400).json({
       error: {
         code: "VALIDATION_ERROR",
         message: "Validation failed",
-        details: [{ field: "reason", message: "reason is required when rejecting" }],
+        details: [{ field: "reason", message: `reason is required when decision is ${decision}` }],
       },
     });
   }
@@ -90,6 +91,27 @@ export function createAdminRouter() {
           reason: req.body.reason,
         });
         return res.status(200).json(updated);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.get(
+    "/stores/:storeId/verification-documents/:docId",
+    validateObjectId("storeId"),
+    async (req, res, next) => {
+      try {
+        const doc = await getStoreVerificationDocument({
+          storeId: req.params.storeId,
+          docId: req.params.docId,
+        });
+        res.setHeader("Content-Type", doc.mimeType);
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${doc.originalName.replace(/"/g, "")}"`
+        );
+        return res.sendFile(doc.filePath);
       } catch (err) {
         return next(err);
       }

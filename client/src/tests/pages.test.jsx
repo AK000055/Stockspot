@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "../App.jsx";
 import { AuthProvider } from "../context/AuthContext.jsx";
-import { getHoldToken, setHoldToken, setStoredAuth } from "../lib/storage.js";
+import { setStoredAuth } from "../lib/storage.js";
 
 function jsonResponse(status, payload) {
   return new Response(JSON.stringify(payload), {
@@ -129,16 +129,16 @@ describe("Page render smoke tests across all StockSpot routes", () => {
     expect(screen.getByRole("button", { name: /^Reserve$/i })).toBeInTheDocument();
   });
 
-  it("renders ReservationConfirmationPage (/holds/:id) with token, snapshot, and empty-body cancel", async () => {
+  it("renders ReservationConfirmationPage (/holds/:id) with snapshot and empty-body cancel", async () => {
     let cancelInit = null;
     mockApiRoutes({ onCancelCall: (init) => { cancelInit = init; } });
-    const token = "tok_abcdef1234567890_secret_123456789";
-    setHoldToken(RES_ID, token);
+    setStoredAuth({
+      token: "cust.jwt.token",
+      user: { id: "c1", name: "Aarav", email: "aarav@example.com", role: "customer" },
+    });
 
     renderAt(`/holds/${RES_ID}`);
     expect(await screen.findByText("Air Runner Pro")).toBeInTheDocument();
-    expect(screen.getByText(token)).toBeInTheDocument();
-    expect(screen.getByText(/Shown only once/i)).toBeInTheDocument();
     expect(screen.getByText("Metro Kicks Indiranagar")).toBeInTheDocument();
 
     const user = userEvent.setup();
@@ -148,21 +148,24 @@ describe("Page render smoke tests across all StockSpot routes", () => {
     await waitFor(() => expect(cancelInit).not.toBeNull());
     expect(cancelInit.body).toBeUndefined();
     expect(cancelInit.headers["Content-Type"]).toBeUndefined();
-    expect(getHoldToken(RES_ID)).toBeNull();
+    expect(cancelInit.headers["X-Reservation-Token"]).toBeUndefined();
   });
 
-  it("renders missing-token guidance on /holds/:id and removes stored token when hold is expired", async () => {
+  it("prompts sign-in when unauthenticated on /holds/:id and renders expired status when authenticated", async () => {
     mockApiRoutes();
     renderAt(`/holds/${RES_ID}`);
     expect(
-      await screen.findByText(/This hold's access code was shown only once/i)
+      await screen.findByText(/Sign in to view reservation/i)
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Customer sign-in/i })).toHaveAttribute("href", "/login");
 
     mockApiRoutes({ reservationStatus: "expired" });
-    setHoldToken(RES_ID, "tok_abcdef1234567890_expired_1234567");
+    setStoredAuth({
+      token: "cust.jwt.token",
+      user: { id: "c1", name: "Aarav", email: "aarav@example.com", role: "customer" },
+    });
     renderAt(`/holds/${RES_ID}`);
     expect(await screen.findByText(/This hold has expired/i)).toBeInTheDocument();
-    expect(getHoldToken(RES_ID)).toBeNull();
   });
 
   it("renders LoginPage (/login) and redirects unauthenticated dashboard visits to /login", async () => {

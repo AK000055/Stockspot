@@ -397,7 +397,7 @@ export async function searchProducts(rawQuery) {
   let distanceByStoreId = null;
 
   if (filters.city || filters.pinCode || filters.mallName || hasCoords) {
-    const storeFilter = {};
+    const storeFilter = { verificationStatus: { $ne: "suspended" } };
     if (filters.city) storeFilter.city = filters.city;
     if (filters.pinCode) storeFilter.pinCode = filters.pinCode;
     if (filters.mallName) {
@@ -460,6 +460,11 @@ export async function searchProducts(rawQuery) {
       }
 
       productFilter.storeId = { $in: matchingStoreIds.map((s) => s._id) };
+    }
+  } else {
+    const suspendedStoreIds = await Store.find({ verificationStatus: "suspended" }).distinct("_id");
+    if (suspendedStoreIds.length > 0) {
+      productFilter.storeId = { $nin: suspendedStoreIds };
     }
   }
 

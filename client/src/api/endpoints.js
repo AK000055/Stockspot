@@ -1,6 +1,7 @@
-import { apiFetch } from "./client.js";
+import { apiFetch, apiFetchBlob } from "./client.js";
 import {
   serializeAdminVerificationsParams,
+  serializeCustomerReservationsParams,
   serializeSearchParams,
   serializeStoreProductsParams,
   serializeStoreReservationsParams,
@@ -31,6 +32,105 @@ export function loginAdmin({ email, password }) {
       password: String(password ?? ""),
     },
     attachAuth: false,
+  });
+}
+
+export function verifyAdminTotp({ mfaToken, code, recoveryCode }) {
+  const body = { mfaToken: String(mfaToken ?? "") };
+  if (code !== undefined && String(code).trim() !== "") {
+    body.code = String(code).trim();
+  }
+  if (recoveryCode !== undefined && String(recoveryCode).trim() !== "") {
+    body.recoveryCode = String(recoveryCode).trim();
+  }
+  return apiFetch("/api/auth/totp/verify", {
+    method: "POST",
+    body,
+    attachAuth: false,
+  });
+}
+
+export function setupAdminTotp() {
+  return apiFetch("/api/auth/totp/setup", {
+    method: "POST",
+    attachAuth: true,
+  });
+}
+
+export function enableAdminTotp(code) {
+  return apiFetch("/api/auth/totp/enable", {
+    method: "POST",
+    body: { code: String(code ?? "").trim() },
+    attachAuth: true,
+  });
+}
+
+export function disableAdminTotp({ password, code, recoveryCode }) {
+  const body = { password: String(password ?? "") };
+  if (code !== undefined && String(code).trim() !== "") {
+    body.code = String(code).trim();
+  }
+  if (recoveryCode !== undefined && String(recoveryCode).trim() !== "") {
+    body.recoveryCode = String(recoveryCode).trim();
+  }
+  return apiFetch("/api/auth/totp/disable", {
+    method: "POST",
+    body,
+    attachAuth: true,
+  });
+}
+
+export function regenerateAdminRecoveryCodes(code) {
+  return apiFetch("/api/auth/totp/recovery-codes/regenerate", {
+    method: "POST",
+    body: { code: String(code ?? "").trim() },
+    attachAuth: true,
+  });
+}
+
+export function signupCustomer({ name, email, password }) {
+  return apiFetch("/api/auth/customer/signup", {
+    method: "POST",
+    body: {
+      name: String(name ?? "").trim(),
+      email: String(email ?? "").trim(),
+      password: String(password ?? ""),
+    },
+    attachAuth: false,
+  });
+}
+
+export function loginCustomer({ email, password }) {
+  return apiFetch("/api/auth/customer/login", {
+    method: "POST",
+    body: {
+      email: String(email ?? "").trim(),
+      password: String(password ?? ""),
+    },
+    attachAuth: false,
+  });
+}
+
+export function getMyProfile() {
+  return apiFetch("/api/auth/me", {
+    method: "GET",
+    attachAuth: true,
+  });
+}
+
+export function updateMyProfile({ name }) {
+  return apiFetch("/api/auth/me", {
+    method: "PATCH",
+    body: { name: String(name ?? "").trim() },
+    attachAuth: true,
+  });
+}
+
+export function listMyReservations(filters) {
+  const params = serializeCustomerReservationsParams(filters);
+  return apiFetch(withQuery("/api/customers/reservations", params), {
+    method: "GET",
+    attachAuth: true,
   });
 }
 
@@ -129,11 +229,29 @@ export function updateStore(
   });
 }
 
-export function requestStoreVerification(storeId, { gstin, declaration }) {
+export function requestStoreVerification(storeId, { gstin, declaration, files = [] }) {
+  const trimmedGstin = typeof gstin === "string" ? gstin.trim().toUpperCase() : "";
+  const validFiles = Array.isArray(files) ? files.filter(Boolean) : [];
+
+  if (validFiles.length > 0) {
+    const formData = new FormData();
+    formData.append("declaration", String(declaration === true));
+    if (trimmedGstin) {
+      formData.append("gstin", trimmedGstin);
+    }
+    for (const file of validFiles) {
+      formData.append("documents", file);
+    }
+    return apiFetch(`/api/stores/${encodeURIComponent(storeId)}/verification-request`, {
+      method: "POST",
+      body: formData,
+      attachAuth: true,
+    });
+  }
+
   const body = {
     declaration: declaration === true,
   };
-  const trimmedGstin = typeof gstin === "string" ? gstin.trim().toUpperCase() : "";
   if (trimmedGstin) {
     body.gstin = trimmedGstin;
   }
@@ -143,6 +261,14 @@ export function requestStoreVerification(storeId, { gstin, declaration }) {
     body,
     attachAuth: true,
   });
+}
+
+export function downloadVerificationDocument({ isReviewer = false, storeId, docId }) {
+  const prefix = isReviewer ? "/api/admin/stores" : "/api/stores";
+  return apiFetchBlob(
+    `${prefix}/${encodeURIComponent(storeId)}/verification-documents/${encodeURIComponent(docId)}`,
+    { attachAuth: true }
+  );
 }
 
 export function deleteStore(storeId) {
@@ -242,23 +368,21 @@ export function createReservation({ productId, shopperName, shopperPhone, quanti
       shopperPhone: String(shopperPhone ?? "").trim(),
       quantity: Number(quantity),
     },
-    attachAuth: false,
+    attachAuth: true,
   });
 }
 
-export function getReservation(reservationId, { reservationToken, attachAuth = true } = {}) {
+export function getReservation(reservationId) {
   return apiFetch(`/api/reservations/${encodeURIComponent(reservationId)}`, {
     method: "GET",
-    attachAuth,
-    reservationToken,
+    attachAuth: true,
   });
 }
 
-export function cancelReservation(reservationId, { reservationToken, attachAuth = true } = {}) {
+export function cancelReservation(reservationId) {
   return apiFetch(`/api/reservations/${encodeURIComponent(reservationId)}/cancel`, {
     method: "PATCH",
-    attachAuth,
-    reservationToken,
+    attachAuth: true,
   });
 }
 
@@ -287,8 +411,9 @@ export function listAdminVerifications(filters) {
 
 export function reviewStoreVerification(storeId, { decision, reason }) {
   const body = { decision };
-  if (decision === "reject") {
-    body.reason = String(reason ?? "").trim();
+  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+  if (decision === "reject" || decision === "suspend" || (decision === "reinstate" && trimmedReason)) {
+    body.reason = trimmedReason;
   }
 
   return apiFetch(`/api/admin/stores/${encodeURIComponent(storeId)}/verification`, {

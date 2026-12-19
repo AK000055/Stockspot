@@ -1,14 +1,13 @@
-// Shopper reservation confirmation page showing one-time token, live countdown, store pickup contact, and cancel dialog.
+// Reservation confirmation page showing live countdown, store pickup contact, and cancel dialog.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, Clock, Copy, ExternalLink, MapPin, Phone, ShieldAlert } from "lucide-react";
+import { Clock, ExternalLink, MapPin, Phone, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { cancelReservation, getReservation } from "../api/endpoints.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatCountdown, formatDateTime, getRemainingSeconds } from "../lib/format.js";
 import { buildGoogleMapsDirectionsUrl, buildTelHref } from "../lib/maps.js";
-import { getHoldToken, removeHoldToken } from "../lib/storage.js";
 import Badge from "../components/Badge.jsx";
 import Button from "../components/Button.jsx";
 import Card from "../components/Card.jsx";
@@ -25,11 +24,9 @@ export default function ReservationConfirmationPage() {
   const { isAuthenticated } = useAuth();
   const shouldReduceMotion = useReducedMotion();
 
-  const [holdToken, setHoldTokenState] = useState(() => getHoldToken(reservationId));
   const [reservation, setReservation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const [copied, setCopied] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
@@ -37,10 +34,7 @@ export default function ReservationConfirmationPage() {
   const [cancelError, setCancelError] = useState("");
 
   const loadHold = useCallback(async () => {
-    const token = getHoldToken(reservationId);
-    setHoldTokenState(token);
-
-    if (!token && !isAuthenticated) {
+    if (!isAuthenticated) {
       setLoading(false);
       setLoadError(null);
       setReservation(null);
@@ -51,16 +45,7 @@ export default function ReservationConfirmationPage() {
     setLoadError(null);
 
     try {
-      const data = await getReservation(reservationId, {
-        reservationToken: token || undefined,
-        attachAuth: isAuthenticated,
-      });
-
-      if (data?.status === "expired" || data?.status === "cancelled") {
-        removeHoldToken(reservationId);
-        setHoldTokenState(null);
-      }
-
+      const data = await getReservation(reservationId);
       setReservation(data);
     } catch (err) {
       setLoadError(err);
@@ -82,37 +67,18 @@ export default function ReservationConfirmationPage() {
       const current = Date.now();
       setNowMs(current);
       if (getRemainingSeconds(reservation.expiresAt, current) <= 0) {
-        removeHoldToken(reservationId);
-        setHoldTokenState(null);
         setReservation((prev) => (prev ? { ...prev, status: "expired" } : prev));
       }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [reservation, reservationId]);
-
-  async function handleCopyToken() {
-    if (!holdToken) return;
-    try {
-      await navigator.clipboard.writeText(holdToken);
-      setCopied(true);
-      toast.success("Access code copied");
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Copy failed — select and copy the code manually.");
-    }
-  }
+  }, [reservation]);
 
   async function handleConfirmCancel() {
     setCancelling(true);
     setCancelError("");
     try {
-      const updated = await cancelReservation(reservationId, {
-        reservationToken: holdToken || undefined,
-        attachAuth: isAuthenticated,
-      });
-      removeHoldToken(reservationId);
-      setHoldTokenState(null);
+      const updated = await cancelReservation(reservationId);
       setReservation(updated);
       setConfirmCancelOpen(false);
       toast.success("Hold cancelled and stock released");
@@ -132,7 +98,7 @@ export default function ReservationConfirmationPage() {
     );
   }
 
-  if (!holdToken && !isAuthenticated && !reservation) {
+  if (!isAuthenticated && !reservation) {
     return (
       <div className="space-y-6">
         <PageHeader title="Pickup hold" backTo="/" backLabel="Back to search" />
@@ -144,18 +110,24 @@ export default function ReservationConfirmationPage() {
             />
             <div className="space-y-2">
               <h2 className="text-[17px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
-                Access code unavailable
+                Sign in to view reservation
               </h2>
               <p className="text-[15px] text-[#57534E] dark:text-[#A8A29E]">
-                This hold&apos;s access code was shown only once, in the tab where you reserved it.
-                If you have lost it, the hold will expire automatically in 30 minutes.
+                Reservation details and cancellation controls require an authenticated account linked
+                to the hold or its store.
               </p>
             </div>
           </div>
-          <div>
+          <div className="flex flex-wrap gap-2.5">
+            <Link
+              to="/login"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] bg-[#0F766E] px-4 text-[15px] font-medium text-white hover:bg-[#0D5D57]"
+            >
+              Customer sign-in
+            </Link>
             <Link
               to="/"
-              className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] bg-[#0F766E] px-4 text-[15px] font-medium text-white hover:bg-[#0D5D57]"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-[#E7E5E4] bg-white px-4 text-[15px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36]"
             >
               Browse local stock
             </Link>
@@ -328,38 +300,6 @@ export default function ReservationConfirmationPage() {
         </Card>
 
         <div className="space-y-5">
-          {holdToken && reservation.status === "active" ? (
-            <Card className="space-y-3 border-[#99F6E4] dark:border-[#115E59]">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[17px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
-                  One-time access code
-                </h2>
-                <Button variant="secondary" size="sm" onClick={handleCopyToken}>
-                  {copied ? (
-                    <>
-                      <Check
-                        className="h-4 w-4 text-[#15803D] dark:text-[#86EFAC]"
-                        aria-hidden="true"
-                      />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" aria-hidden="true" />
-                      <span>Copy code</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-              <p className="break-all rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3 font-mono text-[15px] font-semibold text-[#1C1917] select-all dark:border-[#44403C] dark:bg-[#0C0A09] dark:text-[#F5F5F4]">
-                {holdToken}
-              </p>
-              <p className="text-[13px] font-medium text-[#92400E] dark:text-[#FDE68A]">
-                Shown only once. Save it now if you need to cancel this hold later.
-              </p>
-            </Card>
-          ) : null}
-
           <Card className="space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[17px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
@@ -422,7 +362,7 @@ export default function ReservationConfirmationPage() {
             )}
           </Card>
 
-          {reservation.status === "active" && (holdToken || isAuthenticated) ? (
+          {reservation.status === "active" && isAuthenticated ? (
             <div className="flex justify-end">
               <Button variant="danger" onClick={() => setConfirmCancelOpen(true)}>
                 Cancel hold

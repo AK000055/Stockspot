@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 import Store from "../models/Store.js";
+import {
+  saveVerifiedDocuments,
+  resolvePrivateDocumentPath,
+} from "../utils/verificationStorage.js";
 import Product from "../models/Product.js";
 import { now } from "../config/clock.js";
 import { AppError } from "../middleware/errorHandler.js";
@@ -23,7 +27,13 @@ export function formatPublicStore(store) {
   delete json.createdBy;
   delete json.gstin;
   delete json.verifiedBy;
+  delete json.verifiedAt;
+  delete json.verificationRequestedAt;
   delete json.rejectionReason;
+  delete json.suspendedAt;
+  delete json.suspendedReason;
+  delete json.verificationDocuments;
+  delete json.verificationHistory;
   return json;
 }
 
@@ -42,7 +52,7 @@ export async function listStoresByOwner({ userId }) {
 
 export async function getPublicStoreById({ storeId }) {
   const store = await Store.findById(storeId);
-  if (!store) {
+  if (!store || store.verificationStatus === "suspended") {
     throw new AppError(404, "NOT_FOUND", "Store not found");
   }
   return formatPublicStore(store);
@@ -75,14 +85,49 @@ export async function deleteStore({ storeId, userId }) {
   }
 }
 
-export async function requestStoreVerification({ storeId, gstin }) {
+export async function requestStoreVerification({ storeId, actorId, gstin, files = [] }) {
+  const currentNow = new Date(now());
+  const existing = await Store.findById(storeId).select("verificationStatus");
+  if (!existing) {
+    throw new AppError(404, "NOT_FOUND", "Store not found");
+  }
+  if (!["unverified", "rejected"].includes(existing.verificationStatus)) {
+    throw new AppError(
+      409,
+      "CONFLICT",
+      existing.verificationStatus === "suspended"
+        ? "Suspended stores cannot submit verification requests"
+        : "Store verification is already pending or verified"
+    );
+  }
+
+  const savedDocuments = await saveVerifiedDocuments(storeId, files);
+
   const updateSet = {
     verificationStatus: "pending",
-    verificationRequestedAt: new Date(now()),
+    verificationRequestedAt: currentNow,
     rejectionReason: null,
   };
   if (gstin !== undefined) {
     updateSet.gstin = gstin;
+  }
+
+  const updateQuery = {
+    $set: updateSet,
+    $push: {
+      verificationHistory: {
+        action: "submitted",
+        status: "pending",
+        actorId: actorId || null,
+        reason: null,
+        documentCount: savedDocuments.length,
+        createdAt: currentNow,
+      },
+    },
+  };
+
+  if (savedDocuments.length > 0) {
+    updateQuery.$push.verificationDocuments = { $each: savedDocuments };
   }
 
   const updated = await Store.findOneAndUpdate(
@@ -90,7 +135,7 @@ export async function requestStoreVerification({ storeId, gstin }) {
       _id: storeId,
       verificationStatus: { $in: ["unverified", "rejected"] },
     },
-    { $set: updateSet },
+    updateQuery,
     { returnDocument: "after", runValidators: true }
   );
 
@@ -103,4 +148,21 @@ export async function requestStoreVerification({ storeId, gstin }) {
   }
 
   return updated.toJSON();
+}
+
+export async function getStoreVerificationDocument({ storeId, docId }) {
+  const store = await Store.findById(storeId).select("+verificationDocuments.storageKey");
+  if (!store) {
+    throw new AppError(404, "NOT_FOUND", "Store not found");
+  }
+  const doc = (store.verificationDocuments || []).find((entry) => entry.id === docId);
+  if (!doc || !doc.storageKey) {
+    throw new AppError(404, "NOT_FOUND", "Verification document not found");
+  }
+
+  return {
+    filePath: resolvePrivateDocumentPath(doc.storageKey),
+    originalName: doc.originalName,
+    mimeType: doc.mimeType,
+  };
 }

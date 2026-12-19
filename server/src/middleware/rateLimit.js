@@ -29,11 +29,13 @@ function createAuthLimiter({ windowMs, limit, store }) {
 export function createAuthRateLimiters({
   loginLimit = parsePositiveInt(process.env.AUTH_LOGIN_LIMIT, 10),
   signupLimit = parsePositiveInt(process.env.AUTH_SIGNUP_LIMIT, 5),
+  mfaLimit = parsePositiveInt(process.env.AUTH_MFA_LIMIT, 10),
   windowMinutes = parsePositiveInt(process.env.AUTH_WINDOW_MINUTES, 15),
 } = {}) {
   const windowMs = windowMinutes * 60 * 1000;
   const loginStore = new MemoryStore();
   const signupStore = new MemoryStore();
+  const mfaStore = new MemoryStore();
 
   const loginLimiter = createAuthLimiter({
     windowMs,
@@ -47,18 +49,26 @@ export function createAuthRateLimiters({
     store: signupStore,
   });
 
+  const mfaLimiter = createAuthLimiter({
+    windowMs,
+    limit: mfaLimit,
+    store: mfaStore,
+  });
+
   async function resetAll() {
-    await Promise.all([loginStore.resetAll(), signupStore.resetAll()]);
+    await Promise.all([loginStore.resetAll(), signupStore.resetAll(), mfaStore.resetAll()]);
   }
 
   function shutdown() {
     loginStore.shutdown();
     signupStore.shutdown();
+    mfaStore.shutdown();
   }
 
   return {
     loginLimiter,
     signupLimiter,
+    mfaLimiter,
     resetAll,
     shutdown,
   };
