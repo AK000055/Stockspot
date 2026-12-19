@@ -130,18 +130,18 @@ export default function Dialog({
             aria-describedby={description ? descId : undefined}
             tabIndex={-1}
             initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
+            animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
             transition={{ duration: shouldReduceMotion ? 0 : 0.24, ease: "easeOut" }}
-            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-[14px] border border-[#E7E5E4] bg-white p-6 shadow-xl`}
+            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-[14px] border border-[#E7E5E4] bg-white p-6 shadow-xl dark:border-[#44403C] dark:bg-[#1C1917]`}
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 id={titleId} className="text-[20px] font-semibold text-[#1C1917]">
+                <h2 id={titleId} className="text-[20px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
                   {title}
                 </h2>
                 {description ? (
-                  <p id={descId} className="mt-1 text-[14px] text-[#57534E]">
+                  <p id={descId} className="mt-1 text-[14px] text-[#57534E] dark:text-[#A8A29E]">
                     {description}
                   </p>
                 ) : null}

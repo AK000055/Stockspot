@@ -14,7 +14,7 @@ export default function Card({ children, interactive = false, className = "", ..
           : undefined
       }
       whileTap={animateInteractive ? { scale: 0.98 } : undefined}
-      transition={{ duration: 0.18, ease: "easeOut" }}
+      transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.18, ease: "easeOut" }}
       className={`stockspot-card p-5 ${className}`}
       {...props}
     >

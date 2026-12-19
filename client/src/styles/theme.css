@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-bg: #FAFAF7;
@@ -32,10 +33,34 @@
   --shadow-card-hover: 0 4px 10px rgba(28, 25, 23, 0.08), 0 14px 32px rgba(28, 25, 23, 0.1);
 }
 
+:root {
+  --surface-bg: #FAFAF7;
+  --surface-card: #FFFFFF;
+  --surface-muted: #F5F5F4;
+  --surface-border: #E7E5E4;
+  --text-primary: #1C1917;
+  --text-muted: #57534E;
+  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.06), 0 8px 24px rgba(28, 25, 23, 0.06);
+  --shimmer-base: #F5F5F4;
+  --shimmer-highlight: #E7E5E4;
+}
+
+:root.dark {
+  --surface-bg: #0C0A09;
+  --surface-card: #1C1917;
+  --surface-muted: #292524;
+  --surface-border: #44403C;
+  --text-primary: #F5F5F4;
+  --text-muted: #A8A29E;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 26px rgba(0, 0, 0, 0.45);
+  --shimmer-base: #292524;
+  --shimmer-highlight: #44403C;
+}
+
 @layer base {
   html {
-    background-color: var(--color-bg);
-    color: var(--color-text);
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
     font-family: var(--font-sans);
     font-size: 15px;
     line-height: 1.5;
@@ -46,14 +71,14 @@
   body {
     margin: 0;
     min-height: 100vh;
-    background-color: var(--color-bg);
-    color: var(--color-text);
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
     overflow-x: clip;
   }
 
   h1, h2, h3, h4 {
     letter-spacing: -0.02em;
-    color: var(--color-text);
+    color: var(--text-primary);
   }
 
   a:focus-visible,
@@ -87,10 +112,34 @@
 }
 
 .stockspot-card {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: var(--surface-card);
+  border: 1px solid var(--surface-border);
   border-radius: 14px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--card-shadow);
+}
+
+@keyframes stockspot-ambient {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.hero-ambient-bg {
+  background: linear-gradient(125deg, #FAFAF7 0%, #F0FDFA 48%, #FEF3C7 100%);
+  background-size: 180% 180%;
+  animation: stockspot-ambient 18s ease-in-out infinite;
+}
+
+.dark .hero-ambient-bg {
+  background: linear-gradient(125deg, #1C1917 0%, #042F2E 52%, #1C1917 100%);
+  background-size: 180% 180%;
+  animation: stockspot-ambient 18s ease-in-out infinite;
 }
 
 @keyframes stockspot-shimmer {
@@ -103,12 +152,23 @@
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(90deg, #F5F5F4 25%, #E7E5E4 50%, #F5F5F4 75%);
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base) 25%,
+    var(--shimmer-highlight) 50%,
+    var(--shimmer-base) 75%
+  );
   background-size: 200% 100%;
   animation: stockspot-shimmer 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hero-ambient-bg {
+    animation: none !important;
+    background-position: 50% 50% !important;
+    transform: none !important;
+  }
+
   .stockspot-card {
     transition: none !important;
     transform: none !important;
@@ -116,6 +176,6 @@
 
   .skeleton-shimmer {
     animation: none !important;
-    background: #E7E5E4;
+    background: var(--shimmer-highlight);
   }
 }

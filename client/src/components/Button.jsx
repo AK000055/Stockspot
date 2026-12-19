@@ -16,11 +16,11 @@ export default function Button({
     primary:
       "bg-[#0F766E] text-white hover:bg-[#0D5D57] border border-transparent shadow-xs",
     secondary:
-      "bg-[#FFFFFF] text-[#1C1917] hover:bg-[#F5F5F4] border border-[#E7E5E4]",
+      "bg-[#FFFFFF] text-[#1C1917] hover:bg-[#F5F5F4] border border-[#E7E5E4] dark:bg-[#292524] dark:text-[#F5F5F4] dark:hover:bg-[#3F3A36] dark:border-[#44403C]",
     ghost:
-      "bg-transparent text-[#1C1917] hover:bg-[#F5F5F4] border border-transparent",
+      "bg-transparent text-[#1C1917] hover:bg-[#F5F5F4] border border-transparent dark:text-[#F5F5F4] dark:hover:bg-[#292524]",
     danger:
-      "bg-[#FEE2E2] text-[#B91C1C] hover:bg-[#FECACA] border border-[#FECACA]",
+      "bg-[#FEE2E2] text-[#B91C1C] hover:bg-[#FECACA] border border-[#FECACA] dark:bg-[#450A0A] dark:text-[#FECACA] dark:border-[#991B1B] dark:hover:bg-[#7F1D1D]",
     dangerSolid:
       "bg-[#B91C1C] text-white hover:bg-[#991B1B] border border-transparent",
   };

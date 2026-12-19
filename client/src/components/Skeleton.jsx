@@ -39,7 +39,7 @@ export default function Skeleton({ count = 6, variant = "card" }) {
             <SkeletonBlock className="h-5 w-16 rounded-[999px]" />
             <SkeletonBlock className="h-5 w-20 rounded-[999px]" />
           </div>
-          <div className="pt-2 border-t border-[#E7E5E4] flex items-center justify-between">
+          <div className="pt-2 border-t border-[#E7E5E4] dark:border-[#44403C] flex items-center justify-between">
             <div className="space-y-1.5">
               <SkeletonBlock className="h-5 w-20 rounded-[6px]" />
               <SkeletonBlock className="h-3.5 w-36 rounded-[6px]" />

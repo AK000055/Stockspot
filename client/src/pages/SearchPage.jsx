@@ -296,19 +296,24 @@ export default function SearchPage() {
 
   return (
     <div className="space-y-6">
-      <section className="space-y-2">
-        <h1 className="text-[26px] sm:text-[34px] font-bold tracking-tight text-[#1C1917]">
-          Find nearby store stock right now
-        </h1>
-        <p className="max-w-2xl text-[15px] text-[#57534E]">
-          Search real-time local inventory across shoes, watches, clothing, luggage, and more. Reserve
-          in-store for 30 minutes without creating an account.
-        </p>
+      <section className="hero-ambient-bg relative overflow-hidden rounded-[18px] border border-[#E7E5E4] p-6 sm:p-8 shadow-xs dark:border-[#44403C]">
+        <div className="max-w-2xl space-y-2.5">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#0F766E] dark:text-[#5EEAD4]">
+            Live retail stock nearby
+          </p>
+          <h1 className="text-[28px] sm:text-[38px] font-bold leading-tight tracking-tight text-[#1C1917] dark:text-[#F5F5F4]">
+            Find nearby store stock right now
+          </h1>
+          <p className="text-[15px] leading-relaxed text-[#57534E] dark:text-[#D6D3D1]">
+            Search real-time local inventory across shoes, watches, clothing, luggage, and more.
+            Hold what is on the shelf for 30 minutes—free and without an account.
+          </p>
+        </div>
       </section>
 
       <section
         aria-label="Search and filter products"
-        className="sticky top-16 z-20 rounded-[14px] border border-[#E7E5E4] bg-white/95 p-4 shadow-sm backdrop-blur-sm"
+        className="sticky top-16 z-20 rounded-[14px] border border-[#E7E5E4] bg-white/95 p-4 shadow-sm backdrop-blur-md dark:border-[#44403C] dark:bg-[#1C1917]/95"
       >
         <form onSubmit={handleApplySearch} className="space-y-3">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
@@ -318,7 +323,7 @@ export default function SearchPage() {
               </label>
               <div className="relative">
                 <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E] dark:text-[#A8A29E]"
                   aria-hidden="true"
                 />
                 <Input
@@ -350,14 +355,14 @@ export default function SearchPage() {
                     }
                   }}
                 >
-                  <option value="price_asc">Price: low to high</option>
-                  <option value="price_desc">Price: high to low</option>
-                  <option value="stock_desc">Stock: highest first</option>
-                  <option value="newest">Newest first</option>
+                  <option value="price_asc">Price low to high</option>
+                  <option value="price_desc">Price high to low</option>
+                  <option value="stock_desc">Most stock</option>
+                  <option value="newest">Newest</option>
                 </Select>
               </div>
 
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] border border-[#E7E5E4] bg-white px-3.5 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4]">
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] border border-[#E7E5E4] bg-white px-3.5 text-[14px] font-medium text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4] dark:hover:bg-[#292524]">
                 <input
                   type="checkbox"
                   checked={draft.inStockOnly}
@@ -394,7 +399,7 @@ export default function SearchPage() {
           </div>
 
           {filtersOpen ? (
-            <div className="space-y-4 border-t border-[#E7E5E4] pt-4">
+            <div className="space-y-4 border-t border-[#E7E5E4] pt-4 dark:border-[#44403C]">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Field label="City" htmlFor="filter-city">
                   <Input
@@ -470,8 +475,8 @@ export default function SearchPage() {
                 </Field>
               </div>
 
-              <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3">
-                <p className="mb-2 text-[13px] font-medium text-[#1C1917]">
+              <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3 dark:border-[#44403C] dark:bg-[#0C0A09]">
+                <p className="mb-2 text-[13px] font-medium text-[#1C1917] dark:text-[#F5F5F4]">
                   Variant attribute filter (optional, max 10)
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -503,7 +508,7 @@ export default function SearchPage() {
                   </Button>
                 </div>
                 {attrInputError ? (
-                  <p role="alert" className="mt-2 text-[13px] text-[#B91C1C]">
+                  <p role="alert" className="mt-2 text-[13px] text-[#B91C1C] dark:text-[#FCA5A5]">
                     {attrInputError}
                   </p>
                 ) : null}
@@ -525,7 +530,7 @@ export default function SearchPage() {
               {draft.attributes.map((attr) => (
                 <span
                   key={attr.key}
-                  className="inline-flex items-center gap-1.5 rounded-[999px] border border-[#99F6E4] bg-[#CCFBF1] pl-3 pr-1 py-0.5 text-[13px] font-medium text-[#115E59]"
+                  className="inline-flex items-center gap-1.5 rounded-[999px] border border-[#99F6E4] bg-[#CCFBF1] pl-3 pr-1 py-0.5 text-[13px] font-medium text-[#115E59] dark:border-[#115E59] dark:bg-[#042F2E] dark:text-[#5EEAD4]"
                 >
                   <span>
                     {attr.key}: {attr.value}
@@ -534,7 +539,7 @@ export default function SearchPage() {
                     type="button"
                     aria-label={`Remove attribute ${attr.key}`}
                     onClick={() => handleRemoveAttribute(attr.key)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-[#99F6E4]/60 cursor-pointer"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-[#99F6E4]/60 cursor-pointer dark:hover:bg-[#115E59]/60"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -544,7 +549,7 @@ export default function SearchPage() {
           ) : null}
 
           {filterValidationError ? (
-            <p role="alert" className="text-[13px] font-medium text-[#B91C1C]">
+            <p role="alert" className="text-[13px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
               {filterValidationError}
             </p>
           ) : null}
@@ -552,7 +557,7 @@ export default function SearchPage() {
       </section>
 
       {!loading && !loadError ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#57534E]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#57534E] dark:text-[#A8A29E]">
           <span>
             {results.totalItems} {results.totalItems === 1 ? "product" : "products"} found
           </span>
@@ -560,7 +565,7 @@ export default function SearchPage() {
             <button
               type="button"
               onClick={handleResetFilters}
-              className="min-h-[44px] px-2 font-medium text-[#0F766E] hover:underline cursor-pointer"
+              className="min-h-[44px] px-2 font-medium text-[#0F766E] hover:underline cursor-pointer dark:text-[#5EEAD4]"
             >
               Clear filters
             </button>
@@ -599,7 +604,7 @@ export default function SearchPage() {
                 <motion.div
                   key={item.id}
                   initial={shouldAnimateCard ? { opacity: 0, y: 8 } : false}
-                  animate={{ opacity: 1, y: 0 }}
+                  animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
                   transition={
                     shouldAnimateCard
                       ? { duration: 0.2, ease: "easeOut", delay: index * 0.04 }
@@ -611,10 +616,10 @@ export default function SearchPage() {
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E]">
+                          <p className="text-[13px] font-medium uppercase tracking-wide text-[#57534E] dark:text-[#A8A29E]">
                             {item.brand} · {item.category}
                           </p>
-                          <h2 className="mt-0.5 text-[17px] font-semibold leading-snug text-[#1C1917]">
+                          <h2 className="mt-0.5 text-[17px] font-semibold leading-snug text-[#1C1917] dark:text-[#F5F5F4]">
                             {item.name}
                           </h2>
                         </div>
@@ -632,7 +637,7 @@ export default function SearchPage() {
                       ) : null}
                     </div>
 
-                    <div className="space-y-3 border-t border-[#E7E5E4] pt-3">
+                    <div className="space-y-3 border-t border-[#E7E5E4] pt-3 dark:border-[#44403C]">
                       <div className="flex items-center justify-between gap-2">
                         <PriceText value={item.price} className="text-[20px]" />
                         <Button
@@ -646,10 +651,12 @@ export default function SearchPage() {
                       </div>
 
                       {item.store ? (
-                        <div className="flex items-start gap-2 text-[13px] text-[#57534E]">
-                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                        <div className="flex items-start gap-2 text-[13px] text-[#57534E] dark:text-[#A8A29E]">
+                          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] dark:text-[#5EEAD4]" aria-hidden="true" />
                           <span>
-                            <strong className="font-medium text-[#1C1917]">{item.store.name}</strong>
+                            <strong className="font-medium text-[#1C1917] dark:text-[#F5F5F4]">
+                              {item.store.name}
+                            </strong>
                             {" · "}
                             {item.store.mallName
                               ? `${item.store.mallName}, ${item.store.city}`
@@ -685,10 +692,10 @@ export default function SearchPage() {
                     type="button"
                     aria-current={pageNum === results.page ? "page" : undefined}
                     onClick={() => setApplied((prev) => ({ ...prev, page: pageNum }))}
-                    className={`min-h-[44px] min-w-[44px] rounded-[10px] px-3 text-[14px] font-medium cursor-pointer ${
+                      className={`min-h-[44px] min-w-[44px] rounded-[10px] px-3 text-[14px] font-medium cursor-pointer ${
                       pageNum === results.page
                         ? "bg-[#0F766E] text-white"
-                        : "border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4]"
+                        : "border border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#F5F5F4] dark:border-[#44403C] dark:bg-[#1C1917] dark:text-[#F5F5F4] dark:hover:bg-[#292524]"
                     }`}
                   >
                     {pageNum}
@@ -722,14 +729,14 @@ export default function SearchPage() {
       >
         {reserveItem ? (
           <form onSubmit={handleSubmitReserve} noValidate className="space-y-4">
-            <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3.5 space-y-1.5">
+            <div className="rounded-[10px] border border-[#E7E5E4] bg-[#FAFAF7] p-3.5 space-y-1.5 dark:border-[#44403C] dark:bg-[#0C0A09]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[14px] font-semibold text-[#1C1917]">
+                <span className="text-[14px] font-semibold text-[#1C1917] dark:text-[#F5F5F4]">
                   {reserveItem.brand} · {reserveItem.name}
                 </span>
                 <PriceText value={reserveItem.price} />
               </div>
-              <div className="flex items-center justify-between gap-2 text-[13px] text-[#57534E]">
+              <div className="flex items-center justify-between gap-2 text-[13px] text-[#57534E] dark:text-[#A8A29E]">
                 <span>{reserveItem.store?.name}</span>
                 <StockBadge stock={reserveItem.stock} />
               </div>
@@ -738,7 +745,7 @@ export default function SearchPage() {
             {reserveServerError ? (
               <div
                 role="alert"
-                className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C]"
+                className="rounded-[10px] border border-[#FECACA] bg-[#FEE2E2] px-3.5 py-2.5 text-[14px] font-medium text-[#B91C1C] dark:border-[#991B1B] dark:bg-[#450A0A] dark:text-[#FECACA]"
               >
                 {reserveServerError}
               </div>

@@ -8,20 +8,23 @@ export function getStockStatus(stock) {
     return {
       tier: "out",
       label: "Out of stock",
-      className: "bg-[#F5F5F4] text-[#57534E] border border-[#E7E5E4]",
+      className:
+        "bg-[#F5F5F4] text-[#57534E] border border-[#E7E5E4] dark:bg-[#292524] dark:text-[#D6D3D1] dark:border-[#44403C]",
     };
   }
   if (count <= 2) {
     return {
       tier: "low",
       label: `Only ${count} left`,
-      className: "bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]",
+      className:
+        "bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] dark:bg-[#451A03] dark:text-[#FDE68A] dark:border-[#92400E]",
     };
   }
   return {
     tier: "in",
     label: `In stock (${count})`,
-    className: "bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]",
+    className:
+      "bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] dark:bg-[#052E16] dark:text-[#86EFAC] dark:border-[#166534]",
   };
 }
 
@@ -68,8 +71,8 @@ export default function StockBadge({ stock, className = "" }) {
       key={status.tier}
       data-stock-tier={status.tier}
       initial={shouldReduceMotion ? false : { opacity: 0.75, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.15, ease: "easeOut" }}
+      animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+      transition={{ duration: shouldReduceMotion ? 0 : 0.15, ease: "easeOut" }}
       className={`inline-flex items-center gap-1.5 rounded-[999px] px-2.5 py-0.5 text-[13px] font-medium leading-tight tabular-nums ${status.className} ${className}`}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />

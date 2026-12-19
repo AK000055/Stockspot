@@ -1,7 +1,8 @@
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
+import { ThemeProvider, useTheme } from "./context/ThemeContext.jsx";
 import { useMediaQuery } from "./lib/media.js";
 import BottomTabs from "./components/BottomTabs.jsx";
 import Navbar from "./components/Navbar.jsx";
@@ -31,7 +32,7 @@ function PageTransition({ children }) {
     <motion.div
       key={location.pathname}
       initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
+      animate={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
       transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.22, ease: "easeOut" }}
     >
       {children}
@@ -39,12 +40,14 @@ function PageTransition({ children }) {
   );
 }
 
-export function AppShell() {
+function AppShellInner() {
   const isMobile = useMediaQuery("(max-width: 639px)");
+  const { resolvedTheme } = useTheme();
+  const { isAuthenticated } = useAuth();
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-[#1C1917]">
+      <div className="min-h-screen flex flex-col bg-[#FAFAF7] text-[#1C1917] dark:bg-[#0C0A09] dark:text-[#F5F5F4]">
         <a href="#main-content" className="skip-link">
           Skip to content
         </a>
@@ -52,7 +55,7 @@ export function AppShell() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-6 pb-24 sm:px-8 sm:pt-8 sm:pb-12 focus:outline-none"
+          className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-6 pb-10 sm:px-8 sm:pt-8 sm:pb-12 focus:outline-none"
         >
           <PageTransition>
             <Routes>
@@ -88,8 +91,24 @@ export function AppShell() {
             </Routes>
           </PageTransition>
         </main>
+        <footer
+          className={`border-t border-[#E7E5E4] bg-white/70 px-4 py-5 text-[13px] text-[#57534E] sm:px-8 dark:border-[#44403C] dark:bg-[#1C1917]/70 dark:text-[#A8A29E] ${
+            isAuthenticated ? "pb-24 sm:pb-5" : ""
+          }`}
+        >
+          <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3">
+            <span>StockSpot — Live local inventory for pickup</span>
+            <Link
+              to="/admin/login"
+              className="inline-flex min-h-[44px] items-center text-[13px] font-medium text-[#57534E] underline-offset-4 hover:text-[#0F766E] hover:underline dark:text-[#A8A29E] dark:hover:text-[#5EEAD4]"
+            >
+              Store and reviewer sign-in
+            </Link>
+          </div>
+        </footer>
         <BottomTabs />
         <Toaster
+          theme={resolvedTheme}
           position={isMobile ? "top-center" : "bottom-right"}
           richColors
           closeButton
@@ -100,12 +119,22 @@ export function AppShell() {
   );
 }
 
+export function AppShell() {
+  return (
+    <ThemeProvider>
+      <AppShellInner />
+    </ThemeProvider>
+  );
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppShell />
-      </BrowserRouter>
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

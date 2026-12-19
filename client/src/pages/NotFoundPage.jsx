@@ -6,9 +6,11 @@ export default function NotFoundPage() {
   return (
     <div className="mx-auto max-w-lg py-12">
       <Card className="p-8 text-center space-y-4">
-        <p className="text-[13px] font-semibold uppercase tracking-wide text-[#0F766E]">404</p>
-        <h1 className="text-[24px] font-bold text-[#1C1917]">Page not found</h1>
-        <p className="text-[15px] text-[#57534E]">
+        <p className="text-[13px] font-semibold uppercase tracking-wide text-[#0F766E] dark:text-[#5EEAD4]">
+          404
+        </p>
+        <h1 className="text-[24px] font-bold text-[#1C1917] dark:text-[#F5F5F4]">Page not found</h1>
+        <p className="text-[15px] text-[#57534E] dark:text-[#A8A29E]">
           The page you are looking for does not exist or may have moved.
         </p>
         <div className="pt-2">
