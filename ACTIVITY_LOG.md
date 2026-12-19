@@ -35,3 +35,12 @@
 | `930e716` | Step 7 (Block 4) | `test: add client unit, validation, and page render tests` |
 | `5615fe9` | Step 7 polish | `fix: polish mobile navbar wrap, sort select width, and empty holds title` |
 | `85764a7` | Step 7 (Block 5) | `docs: add demo seed script and frontend screenshots` |
+
+## Defect Log
+
+### 2026-12-19 — Verification status omitted on non-location search
+
+- **Found by**: Live QA (check R2), not by the automated tests.
+- **Root cause**: A v1 test (`server/src/tests/search.test.js`) asserted the old search `store` shape without `verificationStatus`, and `server/src/services/searchService.js` gated selecting and returning `store.verificationStatus` behind `hasCoords`.
+- **Fix**: Always select and return `store.verificationStatus` on `GET /api/products/search` regardless of whether `lat` and `lng` are provided, per the v2 amendment. Updated the v1 assertion in `server/src/tests/search.test.js` and added regression tests in `server/src/tests/v2-search-verification.test.js`.
+- **Commit hash**: `451d7a8`
